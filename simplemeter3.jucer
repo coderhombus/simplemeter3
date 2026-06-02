@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<JUCERPROJECT id="GqC3NR" name="simplemeter3" projectType="audioplug" useAppConfig="0"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" companyName="asx"
+              pluginFormats="buildVST3" cppLanguageStandard="latest">
+  <MAINGROUP id="nH7K5a" name="simplemeter3">
+    <GROUP id="{8995D1FF-941A-174E-6504-833EAA678B19}" name="imgui">
+      <GROUP id="{2BDAAD2C-794C-D17E-6B52-ED1AB4D8E7EA}" name="Assets">
+        <GROUP id="{94BB562E-7DF0-2FA6-2189-BE83982A7CF1}" name="fonts">
+          <FILE id="yu6B12" name="Roboto-Italic-VariableFont_wdth,wght.ttf" compile="0"
+                resource="1" file="Assets/fonts/Roboto-Italic-VariableFont_wdth,wght.ttf"/>
+          <FILE id="rnEbks" name="Roboto-VariableFont_wdth,wght.ttf" compile="0"
+                resource="1" file="Assets/fonts/Roboto-VariableFont_wdth,wght.ttf"/>
+        </GROUP>
+      </GROUP>
+      <GROUP id="{C6E6AE4C-5286-6EA9-E2BF-89C7E046AEDB}" name="core">
+        <FILE id="XFeMIa" name="imconfig.h" compile="0" resource="0" file="Source/imgui/core/imconfig.h"/>
+        <FILE id="LVXcc1" name="imgui.cpp" compile="1" resource="0" file="Source/imgui/core/imgui.cpp"/>
+        <FILE id="AGiRnf" name="imgui.h" compile="0" resource="0" file="Source/imgui/core/imgui.h"/>
+        <FILE id="Jkgo6Q" name="imgui_demo.cpp" compile="1" resource="0" file="Source/imgui/core/imgui_demo.cpp"/>
+        <FILE id="CESde7" name="imgui_draw.cpp" compile="1" resource="0" file="Source/imgui/core/imgui_draw.cpp"/>
+        <FILE id="WIn79B" name="imgui_impl_juce.cpp" compile="1" resource="0"
+              file="Source/imgui/core/imgui_impl_juce.cpp"/>
+        <FILE id="VfWK05" name="imgui_impl_juce.h" compile="0" resource="0"
+              file="Source/imgui/core/imgui_impl_juce.h"/>
+        <FILE id="Pdugsv" name="imgui_impl_juce_config.h" compile="0" resource="0"
+              file="Source/imgui/core/imgui_impl_juce_config.h"/>
+        <FILE id="vn1LnG" name="imgui_impl_opengl3.cpp" compile="1" resource="0"
+              file="Source/imgui/core/imgui_impl_opengl3.cpp"/>
+        <FILE id="lhWRbv" name="imgui_impl_opengl3.h" compile="0" resource="0"
+              file="Source/imgui/core/imgui_impl_opengl3.h"/>
+        <FILE id="ybcp6N" name="imgui_impl_opengl3_loader.h" compile="0" resource="0"
+              file="Source/imgui/core/imgui_impl_opengl3_loader.h"/>
+        <FILE id="PDrH5S" name="imgui_internal.h" compile="0" resource="0"
+              file="Source/imgui/core/imgui_internal.h"/>
+        <FILE id="MPc6bk" name="imgui_tables.cpp" compile="1" resource="0"
+              file="Source/imgui/core/imgui_tables.cpp"/>
+        <FILE id="ZEm4SL" name="imgui_widgets.cpp" compile="1" resource="0"
+              file="Source/imgui/core/imgui_widgets.cpp"/>
+        <FILE id="jYn03D" name="imstb_rectpack.h" compile="0" resource="0"
+              file="Source/imgui/core/imstb_rectpack.h"/>
+        <FILE id="EotuRN" name="imstb_textedit.h" compile="0" resource="0"
+              file="Source/imgui/core/imstb_textedit.h"/>
+        <FILE id="ThNwcO" name="imstb_truetype.h" compile="0" resource="0"
+              file="Source/imgui/core/imstb_truetype.h"/>
+      </GROUP>
+      <GROUP id="{FAE936D5-057E-F3FB-C022-2C72F7699C61}" name="implot">
+        <FILE id="ZDBNeB" name="implot.cpp" compile="1" resource="0" file="Source/imgui/implot/implot.cpp"/>
+        <FILE id="ors8Zw" name="implot.h" compile="0" resource="0" file="Source/imgui/implot/implot.h"/>
+        <FILE id="FgXkFH" name="implot_internal.h" compile="0" resource="0"
+              file="Source/imgui/implot/implot_internal.h"/>
+        <FILE id="DUN1K0" name="implot_items.cpp" compile="1" resource="0"
+              file="Source/imgui/implot/implot_items.cpp"/>
+      </GROUP>
+      <GROUP id="{DCE23229-99F1-EBED-6202-E253D6110372}" name="knobs">
+        <FILE id="l1MDnh" name="imgui-knobs.cpp" compile="1" resource="0" file="Source/imgui/knobs/imgui-knobs.cpp"/>
+        <FILE id="WJwNH7" name="imgui-knobs.h" compile="0" resource="0" file="Source/imgui/knobs/imgui-knobs.h"/>
+      </GROUP>
+    </GROUP>
+    <FILE id="KFAI41" name="Meter.cpp" compile="1" resource="0" file="Source/Meter.cpp"/>
+    <FILE id="Le1Lce" name="Meter.h" compile="0" resource="0" file="Source/Meter.h"/>
+    <FILE id="vvU0u2" name="PluginEditor.cpp" compile="1" resource="0"
+          file="Source/PluginEditor.cpp"/>
+    <FILE id="iD94dZ" name="PluginEditor.h" compile="0" resource="0" file="Source/PluginEditor.h"/>
+    <FILE id="cc7A1g" name="PluginProcessor.cpp" compile="1" resource="0"
+          file="Source/PluginProcessor.cpp"/>
+    <FILE id="W0pWV0" name="PluginProcessor.h" compile="0" resource="0"
+          file="Source/PluginProcessor.h"/>
+    <FILE id="VCKZHa" name="RackBottom.h" compile="0" resource="0" file="Source/RackBottom.h"/>
+    <FILE id="MxeJEc" name="RMS.h" compile="0" resource="0" file="Source/RMS.h"/>
+  </MAINGROUP>
+  <MODULES>
+    <MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_plugin_client" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="1"/>
+    <MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_processors_headless" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="1"/>
+    <MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_dsp" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_opengl" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+  </MODULES>
+  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_VST3_CAN_REPLACE_VST2="0"/>
+  <EXPORTFORMATS>
+    <XCODE_MAC targetFolder="Builds/MacOSX">
+      <CONFIGURATIONS>
+        <CONFIGURATION isDebug="1" name="Debug" targetName="simplemeter3"/>
+        <CONFIGURATION isDebug="0" name="Release" targetName="simplemeter3"/>
+      </CONFIGURATIONS>
+      <MODULEPATHS>
+        <MODULEPATH id="juce_audio_basics" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_devices" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_formats" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_plugin_client" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors_headless" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_utils" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_core" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_data_structures" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_dsp" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_events" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_graphics" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_gui_basics" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_gui_extra" path="../../../../../Applications/JUCE/modules"/>
+        <MODULEPATH id="juce_opengl" path="../../../../../Applications/JUCE/modules"/>
+      </MODULEPATHS>
+    </XCODE_MAC>
+  </EXPORTFORMATS>
+</JUCERPROJECT>
