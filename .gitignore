@@ -2,6 +2,7 @@
 /Builds
 /JuceLibraryCode
 *.trace
+.DS_Store
 
 # Prerequisites
 *.d
