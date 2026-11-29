@@ -252,6 +252,16 @@ TEST_CASE ("Host: visual check (SM3_VISUAL=1 only)")
         editor->setVisible (true);
     });
 
+    // SM3_RESIZE_STORM: 60 programmatic resizes (10 ms apart) after one second.
+    if (std::getenv ("SM3_RESIZE_STORM") != nullptr)
+    {
+        juce::Thread::sleep (1000);
+        for (int i = 0; i < 60; ++i)
+        {
+            onMessageThread ([&] { editor->setSize (600 + (i % 20) * 15, 400 + (i % 20) * 12); });
+            juce::Thread::sleep (10);
+        }
+    }
     const char* secondsEnv = std::getenv ("SM3_VISUAL_SECONDS");
     const int seconds = secondsEnv != nullptr ? std::atoi (secondsEnv) : 6;
     juce::AudioBuffer<float> buffer (2, 128);

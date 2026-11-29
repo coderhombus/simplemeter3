@@ -23,7 +23,12 @@ class ImGuiJuceInput;
     - newOpenGLContextCreated / openGLContextClosing (GL context current): create and
       release only GPU resources (ImGui OpenGL3 renderer). They can run several times
       (the editor is hidden/shown); the atlas is re-uploaded automatically.
-    - renderOpenGL (JUCE's shared render thread): the only place ImGui is used per frame.
+    - renderOpenGL: the only place ImGui is used per frame. Normally on JUCE's shared render
+      thread; on macOS JUCE also calls it on the message thread to draw each live-resize step
+      synchronously. JUCE serialises the two (context lock), so "render thread" below means
+      "inside a render callback".
+    - Frame pacing: a vblank callback on the message thread requests frames; it pauses while
+      the window is being resized (see the constructor for why).
 */
 class Simplemeter3AudioProcessorEditor final : public juce::AudioProcessorEditor,
                                                private juce::OpenGLRenderer
@@ -44,6 +49,7 @@ private:
     void drawMenuBar (sm3::state::MeterSettings& settings, bool& settingsChanged);
     void drawMeterSettingsDialog (sm3::state::MeterSettings& settings, bool& settingsChanged);
     void saveLayout();
+    void onVBlank();
 
     Simplemeter3AudioProcessor& audioProcessor;
 
@@ -56,6 +62,11 @@ private:
     MeterView inputView  { "Input", false };
     MeterView outputView { "Output", true };
     bool meterSettingsRequested = false; // GL thread
+
+    // Message thread
+    static constexpr double kResizeSettleMs = 100.0;
+    double lastResizeMs = 0.0;
+    juce::VBlankAttachment vblank { this, [this] { onVBlank(); } };
 
     static constexpr bool kShowMetricsWindow = false; // debugging aids
     static constexpr bool kShowStyleEditor = false;

@@ -22,7 +22,11 @@
     - endFrame() publishes what ImGui wants (mouse cursor, keyboard focus) through atomics;
       a message-thread timer applies them to the component.
     - Clipboard: copies are applied on the message thread; for paste, the clipboard text is
-      fetched on the message thread when Cmd/Ctrl+V is pressed and handed to ImGui from there.
+      fetched on the message thread when Cmd/Ctrl+V is pressed (or on request) and handed to
+      ImGui from there.
+    - Keys are consumed only while ImGui is using the keyboard (a text field or widget is
+      active). Otherwise keyPressed() returns false and the key goes on to the host, so host
+      shortcuts keep working while the plugin window has focus.
 
     Lifetime: construct and destroy on the message thread, while the ImGuiContext exists and
     the GL context is not rendering (i.e. before OpenGLContext::attachTo / after detach).
@@ -41,6 +45,11 @@ public:
 
     /** GL thread: call after ImGui::Render(). */
     void endFrame (bool allowKeyboardInput);
+
+    /** Any thread: re-read the system clipboard on the message thread (within one timer tick),
+        so ImGui::GetClipboardText() returns current text. Used before offering "Paste" in a
+        menu, which doesn't depend on the host forwarding Cmd/Ctrl+V. */
+    void requestClipboardRefresh() noexcept { clipboardRefreshRequested.store (true, std::memory_order_relaxed); }
 
 private:
     struct Event
@@ -99,7 +108,9 @@ private:
 
     // GL thread -> message thread
     std::atomic<int> wantedCursor { ImGuiMouseCursor_Arrow };
-    std::atomic<bool> wantsKeyboard { true };
+    std::atomic<bool> wantsKeyboard { true };     // user setting "Allow Keyboard Input"
+    std::atomic<bool> imguiWantsKeys { false };   // a text field / widget is using the keyboard
+    std::atomic<bool> clipboardRefreshRequested { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ImGuiJuceInput)
 };

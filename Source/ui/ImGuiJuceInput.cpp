@@ -221,6 +221,8 @@ void ImGuiJuceInput::endFrame (bool allowKeyboardInput)
 {
     wantedCursor.store (ImGui::GetMouseCursor(), std::memory_order_relaxed);
     wantsKeyboard.store (allowKeyboardInput, std::memory_order_relaxed);
+    const auto& io = ImGui::GetIO();
+    imguiWantsKeys.store (io.WantCaptureKeyboard || io.WantTextInput, std::memory_order_relaxed);
 }
 
 //==============================================================================
@@ -382,13 +384,15 @@ bool ImGuiJuceInput::keyPressed (const juce::KeyPress& key, juce::Component*)
         push (ev);
     }
 
-    return true;
+    // ImGui still sees every key (so its state stays consistent), but the key is only consumed
+    // while ImGui is using the keyboard; otherwise the host gets it too.
+    return imguiWantsKeys.load (std::memory_order_relaxed);
 }
 
 bool ImGuiJuceInput::keyStateChanged (bool, juce::Component*)
 {
     // Consuming key state changes also stops the macOS alert sound on key presses.
-    return wantsKeyboard.load (std::memory_order_relaxed);
+    return wantsKeyboard.load (std::memory_order_relaxed) && imguiWantsKeys.load (std::memory_order_relaxed);
 }
 
 //==============================================================================
@@ -423,6 +427,13 @@ void ImGuiJuceInput::timerCallback()
     {
         appliedKeyboardFocus = keyboard;
         owner.setWantsKeyboardFocus (keyboard != 0);
+    }
+
+    if (clipboardRefreshRequested.exchange (false, std::memory_order_relaxed))
+    {
+        const auto text = juce::SystemClipboard::getTextFromClipboard().toStdString();
+        const std::scoped_lock lock (queueMutex);
+        clipboardForPaste = text;
     }
 
     std::string toCopy;

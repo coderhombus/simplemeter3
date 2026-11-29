@@ -7,6 +7,9 @@
 #include "ui/ImGuiJuceInput.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 namespace
@@ -97,8 +100,19 @@ Simplemeter3AudioProcessorEditor::Simplemeter3AudioProcessorEditor (Simplemeter3
     glContext.setOpenGLVersionRequired (juce::OpenGLContext::openGL3_2);
    #endif
     glContext.setRenderer (this);
-    glContext.setComponentPaintingEnabled (false); // no JUCE child components to paint
-    glContext.setContinuousRepainting (true);
+    // Repaint scheduling (see onVBlank()):
+    // - Component painting off: with it on, JUCE takes the MessageManager lock and repaints a
+    //   full-window component buffer on every frame, because on macOS the display link marks
+    //   every frame as needing component painting. That stalled the message thread (the
+    //   original resize freeze).
+    // - Continuous repainting off: with it on, the macOS display link drives renders on the
+    //   GL thread even while the host is live-resizing the window on the main thread, so
+    //   frames for the old surface size get presented into the resized view (the jitter).
+    //   Instead, frames are requested from a vblank callback on the message thread, paused
+    //   during a resize; JUCE then draws each resize step synchronously on the main thread
+    //   (OpenGLContext's handleResize() on macOS).
+    glContext.setComponentPaintingEnabled (false);
+    glContext.setContinuousRepainting (false); // must be set before attachTo(): on macOS changing it re-attaches
     glContext.setSwapInterval (1);
     glContext.attachTo (*this);
 }
@@ -113,8 +127,18 @@ Simplemeter3AudioProcessorEditor::~Simplemeter3AudioProcessorEditor()
     ImGui::DestroyContext (imguiContext);
 }
 
+void Simplemeter3AudioProcessorEditor::onVBlank()
+{
+    if (juce::Time::getMillisecondCounterHiRes() - lastResizeMs < kResizeSettleMs)
+        return; // live resize: frames come from JUCE's synchronous resize render only
+
+    glContext.triggerRepaint();
+}
+
 void Simplemeter3AudioProcessorEditor::resized()
 {
+    lastResizeMs = juce::Time::getMillisecondCounterHiRes();
+
     const int w = getWidth(), h = getHeight();
     audioProcessor.updateSettings ([w, h] (sm3::state::MeterSettings& s) {
         s.editorWidth = w;
@@ -274,6 +298,14 @@ void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& s
     {
         if (ImGui::BeginMenu ("Mouse & Keyboard"))
         {
+           #if JUCE_MAC
+            constexpr const char* typeValue = "Cmd + Click slider";
+            constexpr const char* copyPaste = "Cmd + C / Cmd + V";
+           #else
+            constexpr const char* typeValue = "Ctrl + Click slider";
+            constexpr const char* copyPaste = "Ctrl + C / Ctrl + V";
+           #endif
+
             if (ImGui::BeginTable ("Shortcuts", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
             {
                 auto row = [] (const char* action, const char* effect)
@@ -284,19 +316,17 @@ void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& s
                     ImGui::TableSetColumnIndex (1);
                     ImGui::TextUnformatted (effect);
                 };
-               #if JUCE_MAC
-                constexpr const char* typeValue = "Cmd + Click slider";
-                constexpr const char* copyPaste = "Cmd + C / Cmd + V";
-               #else
-                constexpr const char* typeValue = "Ctrl + Click slider";
-                constexpr const char* copyPaste = "Ctrl + C / Ctrl + V";
-               #endif
                 row ("Click meter", "Reset peak and RMS holds");
                 row (typeValue, "Type a value");
                 row ("Enter / Esc", "Apply / cancel a typed value");
                 row (copyPaste, "Copy / paste a typed value");
+                row ("Right-click slider", "Copy / paste / reset a value");
                 ImGui::EndTable();
             }
+            ImGui::Spacing();
+            ImGui::PushTextWrapPos (ImGui::GetFontSize() * 26.0f);
+            ImGui::TextDisabled ("Some hosts keep %s for themselves (REAPER: enable \"Send all keyboard input to plug-in\" in the FX window menu). The right-click menu always works.", copyPaste);
+            ImGui::PopTextWrapPos();
             ImGui::EndMenu();
         }
 
@@ -323,11 +353,56 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos (viewport->GetCenter(), ImGuiCond_Appearing, ImVec2 (0.5f, 0.5f));
 
-    bool open = true;
-    if (! ImGui::BeginPopupModal (kDialogName, &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    // A regular (non-modal) popup: a click anywhere outside closes it, like a menu. ImGui
+    // closes it at the end of the frame in which the click happened, and during that frame the
+    // windows underneath are not hoverable, so the dismissing click never reaches the meters.
+    if (! ImGui::BeginPopup (kDialogName, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
 
+    ImGui::TextUnformatted (kDialogName);
+    ImGui::Separator();
+
     auto tooltip = [] (const char* text) { itemTooltip (text); };
+
+    // Right-click menu for a value: Copy / Paste / Reset. Works with the mouse only, so it does
+    // not depend on the host passing Cmd/Ctrl+C/V to the plugin.
+    // Must directly follow its slider (it attaches to the last item; a tooltip in between
+    // would change that item and with it the popup's ID).
+    auto valueMenu = [this, &settingsChanged] (const char* menuId, float& value, float minValue, float maxValue, float defaultValue, const char* format)
+    {
+        if (ImGui::IsItemClicked (ImGuiMouseButton_Right))
+            input->requestClipboardRefresh();
+
+        if (! ImGui::BeginPopupContextItem (menuId))
+            return;
+
+        if (ImGui::MenuItem ("Copy"))
+        {
+            char text[32];
+            std::snprintf (text, sizeof (text), format, static_cast<double> (value));
+            ImGui::SetClipboardText (juce::String (text).trim().toRawUTF8());
+        }
+
+        const char* clip = ImGui::GetClipboardText();
+        char* end = nullptr;
+        const float pasted = clip != nullptr ? std::strtof (clip, &end) : 0.0f;
+        const bool canPaste = clip != nullptr && end != clip && std::isfinite (pasted);
+        if (ImGui::MenuItem ("Paste", nullptr, false, canPaste))
+        {
+            value = juce::jlimit (minValue, maxValue, pasted);
+            settingsChanged = true;
+        }
+
+        ImGui::Separator();
+        if (ImGui::MenuItem ("Reset to Default"))
+        {
+            value = defaultValue;
+            settingsChanged = true;
+        }
+        ImGui::EndPopup();
+    };
+
+    const sm3::state::MeterSettings defaults;
     ImGui::PushItemWidth (ImGui::GetFontSize() * 14.0f);
 
     ImGui::SeparatorText ("Measurement");
@@ -343,21 +418,25 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
 
     settingsChanged |= ImGui::SliderFloat ("RMS Window", &settings.rmsWindowMs, LevelMeter::kMinWindowMs,
                                            LevelMeter::kMaxWindowMs, "%.1f ms", sliderFlags | ImGuiSliderFlags_Logarithmic);
+    valueMenu ("##rmsWindowMenu", settings.rmsWindowMs, LevelMeter::kMinWindowMs, LevelMeter::kMaxWindowMs, defaults.rmsWindowMs, "%.1f");
     tooltip ("RMS integration time");
 
     ImGui::SeparatorText ("Scale");
 
     // Min/max can't cross: each slider is bounded by the other.
-    settingsChanged |= ImGui::SliderFloat ("Minimum", &settings.range.minDb, MeterRange::kLowestMinDb,
-                                           settings.range.maxDb - MeterRange::kMinSpanDb, "%.1f dB", sliderFlags);
+    const float minLimit = settings.range.maxDb - MeterRange::kMinSpanDb;
+    settingsChanged |= ImGui::SliderFloat ("Minimum", &settings.range.minDb, MeterRange::kLowestMinDb, minLimit, "%.1f dB", sliderFlags);
+    valueMenu ("##minMenu", settings.range.minDb, MeterRange::kLowestMinDb, minLimit, std::min (defaults.range.minDb, minLimit), "%.1f");
     tooltip ("Bottom of the meter scale");
 
-    settingsChanged |= ImGui::SliderFloat ("Maximum", &settings.range.maxDb, settings.range.minDb + MeterRange::kMinSpanDb,
-                                           MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
+    const float maxLimit = settings.range.minDb + MeterRange::kMinSpanDb;
+    settingsChanged |= ImGui::SliderFloat ("Maximum", &settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
+    valueMenu ("##maxMenu", settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, std::max (defaults.range.maxDb, maxLimit), "%.1f");
     tooltip ("Top of the meter scale");
 
     settingsChanged |= ImGui::SliderFloat ("Skew", &settings.range.skew, MeterRange::kMinSkew,
                                            MeterRange::kMaxSkew, "%.2f", sliderFlags | ImGuiSliderFlags_Logarithmic);
+    valueMenu ("##skewMenu", settings.range.skew, MeterRange::kMinSkew, MeterRange::kMaxSkew, defaults.range.skew, "%.2f");
     tooltip ("Scale non-linearity. 1 = linear in dB; above 1 gives more room to loud levels, below 1 to quiet ones.");
 
     int tickStep = static_cast<int> (settings.tickStepDb);
@@ -366,7 +445,9 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         settings.tickStepDb = static_cast<float> (tickStep);
         settingsChanged = true;
     }
-    tooltip ("Spacing of the scale ticks. Where the scale is compressed, labels are thinned so they don't overlap; where it is stretched, extra labels are added.");
+    valueMenu ("##tickMenu", settings.tickStepDb, 1.0f, 12.0f, defaults.tickStepDb, "%.0f");
+    tooltip ("Interval of the scale ticks and labels. Where the scale is compressed, labels that would overlap are left out; their ticks remain.");
+    settings.tickStepDb = std::round (settings.tickStepDb);
 
     settingsChanged |= ImGui::Checkbox ("Show Scale Values", &settings.showTickLabels);
     tooltip ("Shows the dB values next to the scale");
@@ -377,7 +458,6 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
 
     if (ImGui::Button ("Reset to Defaults"))
     {
-        const sm3::state::MeterSettings defaults;
         settings.rmsMode = defaults.rmsMode;
         settings.rmsWindowMs = defaults.rmsWindowMs;
         settings.range = defaults.range;
@@ -386,7 +466,8 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         settingsChanged = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button ("Close") || ! open || (ImGui::IsKeyPressed (ImGuiKey_Escape, false) && ! ImGui::IsAnyItemActive()))
+    // Escape closes the dialog unless it is cancelling a typed value or a context menu is open.
+    if (ImGui::Button ("Close") || (ImGui::IsWindowFocused() && ! ImGui::IsAnyItemActive() && ImGui::IsKeyPressed (ImGuiKey_Escape, false)))
         ImGui::CloseCurrentPopup();
 
     ImGui::EndPopup();

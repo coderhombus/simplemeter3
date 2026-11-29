@@ -217,58 +217,65 @@ std::vector<float> labelPixels (const std::vector<Tick>& ticks, float height)
 }
 } // namespace
 
-TEST_CASE ("MeterScale: tick labels never overlap and cover the meter at any skew")
+TEST_CASE ("MeterScale: ticks and labels follow the tick step strictly, labels never overlap")
 {
-    // Regression: with skew >> 1 labels bunched at the bottom, with skew << 1 at the top.
     const float labelHeight = 14.0f;
     const MeterRange ranges[] = { { -48.0f, 6.0f, 1.0f }, { -90.0f, 30.0f, 1.0f }, { -20.0f, 0.0f, 1.0f }, { -60.0f, -50.0f, 1.0f } };
 
     for (auto base : ranges)
         for (float skew : { 0.5f, 0.7f, 1.0f, 2.0f, 4.0f, 10.0f })
             for (float height : { 120.0f, 300.0f, 800.0f })
-                for (float step : { 1.0f, 6.0f, 12.0f })
+                for (int step : { 1, 3, 6, 12 })
                 {
                     MeterRange r = base;
                     r.skew = skew;
                     r = r.sanitised();
-                    const auto ticks = layoutTicks (r, step, height, labelHeight);
-                    const auto px = labelPixels (ticks, height);
+                    const auto ticks = layoutTicks (r, static_cast<float> (step), height, labelHeight);
 
-                    REQUIRE (px.size() >= 2);
+                    // Every multiple of the step in range is a tick, and nothing else is.
+                    std::vector<int> expected;
+                    for (int db = static_cast<int> (std::ceil (r.minDb)); db <= static_cast<int> (std::floor (r.maxDb)); ++db)
+                        if (db % step == 0)
+                            expected.push_back (db);
+                    REQUIRE (ticks.size() == expected.size());
+                    for (size_t i = 0; i < ticks.size(); ++i)
+                    {
+                        CHECK (static_cast<int> (ticks[i].db) == expected[i]);
+                        CHECK (ticks[i].position == dbToNormalised (ticks[i].db, r)); // same mapping as the bars
+                        if (! ticks[i].label.empty())
+                            CHECK (ticks[i].label == std::to_string (expected[i]));
+                    }
+
+                    // Labels never overlap.
+                    const auto px = labelPixels (ticks, height);
                     for (size_t i = 1; i < px.size(); ++i)
                         CHECK (px[i] - px[i - 1] >= labelHeight - 1.0e-3f);
 
-                    // Coverage: no empty stretch much longer than the slot size, unless the scale
-                    // itself has no whole-dB value there (1 dB wider than a slot).
-                    float maxDbPx = 0.0f;
-                    for (int db = static_cast<int> (std::ceil (r.minDb)); db < static_cast<int> (std::floor (r.maxDb)); ++db)
-                        maxDbPx = std::max (maxDbPx, (dbToNormalised (float (db + 1), r) - dbToNormalised (float (db), r)) * height);
-                    const float allowed = std::max (2.0f * 1.6f * labelHeight, 2.0f * maxDbPx) + 1.0f;
-                    float worst = std::max (px.front(), height - px.back());
-                    for (size_t i = 1; i < px.size(); ++i)
-                        worst = std::max (worst, px[i] - px[i - 1]);
-                    if (! (worst <= allowed))
-                        std::printf ("    range %.0f..%.0f skew %.1f h %.0f step %.0f: gap %.1f > %.1f\n",
-                                     double (r.minDb), double (r.maxDb), double (skew), double (height), double (step), double (worst), double (allowed));
-                    CHECK (worst <= allowed);
-
-                    // Positions use the same mapping as the bars.
+                    // Omitted only when needed: an unlabelled tick always has a label within one label height.
                     for (const auto& t : ticks)
-                        CHECK (t.position == dbToNormalised (t.db, r));
+                        if (t.label.empty())
+                        {
+                            const float p = t.position * height;
+                            CHECK (std::any_of (px.begin(), px.end(), [&] (float q) { return std::abs (q - p) < labelHeight; }));
+                        }
                 }
 }
 
-TEST_CASE ("MeterScale: tick layout prefers 0 dB and the chosen step")
+TEST_CASE ("MeterScale: all step labels shown when there is room; 0 dB preferred")
 {
     const MeterRange r = MeterRange { -48.0f, 6.0f, 1.0f }.sanitised();
     const auto ticks = layoutTicks (r, 6.0f, 400.0f, 14.0f);
-    bool hasZero = false;
+    REQUIRE (ticks.size() == 10);
     for (const auto& t : ticks)
-    {
-        if (t.db == 0.0f) hasZero = ! t.label.empty();
-        if (! t.label.empty())
-            CHECK (static_cast<int> (t.db) % 6 == 0); // plenty of room: only step multiples are labelled
-    }
-    CHECK (hasZero);
+        CHECK (! t.label.empty());
+
+    // Crowded (skew 10): 0 dB keeps its label.
+    MeterRange crowded = r;
+    crowded.skew = 10.0f;
+    bool zeroLabelled = false;
+    for (const auto& t : layoutTicks (crowded, 6.0f, 300.0f, 14.0f))
+        if (t.db == 0.0f)
+            zeroLabelled = ! t.label.empty();
+    CHECK (zeroLabelled);
     CHECK (layoutTicks (r, 6.0f, 0.0f, 14.0f).empty());
 }
