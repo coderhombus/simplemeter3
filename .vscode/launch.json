@@ -49,7 +49,7 @@
             "id": "pluginHost",
             "type": "promptString",
             "description": "Path to the plugin host executable",
-            "default": "/Applications/REAPER.app/Contents/MacOS/REAPER"
+            "default": "/Applications/REAPER_plain/REAPER_plain.app/Contents/MacOS/REAPER"
         }
     ]
 }

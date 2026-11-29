@@ -1,6 +1,7 @@
 # xmake (build output, generated JuceLibraryCode, compile_commands.json, Xcode project)
 /build
 /.xmake
+.cache/
 
 # Old Projucer output, in case it is still lying around
 /Builds
