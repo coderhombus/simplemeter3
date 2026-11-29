@@ -61,15 +61,18 @@ struct KWeighting
     - Each channel is K-weighted, squared and summed with its channel weight Gi (1.0 front,
       1.41 side/rear surrounds, 0 for LFE; supplied by the caller from the channel layout).
     - The weighted energy is accumulated in 100 ms sub-blocks (counted in samples, so results
-      do not depend on the audio block size). Every completed sub-block updates:
-        momentary   : last 4 sub-blocks (400 ms rectangular window), ungated
-        short-term  : last 30 sub-blocks (3 s rectangular window), ungated
+      do not depend on the audio block size), each split into 10 ticks of about 10 ms.
+      Every tick updates (so a display can move smoothly; EBU asks for at least 10 Hz):
+        momentary   : last 400 ms (40 ticks, rectangular window), ungated
+        short-term  : last 3 s (300 ticks), ungated
+        max M / S   : largest momentary / short-term since the last reset (EBU: reset together
+                      with the integrated measurement), over windows entirely after the reset
+      At a sub-block boundary the last 40 / 300 ticks are exactly the last 4 / 30 sub-blocks,
+      so these are the standard values then. Every completed sub-block updates:
         integrated  : 400 ms gating blocks with 75 % overlap (one per sub-block), absolute gate
                       -70 LUFS, relative gate -10 LU below the absolute-gated loudness
         LRA         : short-term values (once the 3 s window has filled), absolute gate -70 LUFS,
                       relative gate -20 LU, then the 10th-95th percentile range (EBU Tech 3342)
-        max M / S   : largest momentary / short-term since the last reset (EBU: reset together
-                      with the integrated measurement)
     - Integrated and LRA use fixed histograms (0.02 LU bins, -70..+30 LUFS) holding counts and
       exact energy sums, so memory is constant for any programme length. The only approximation
       is which side of a gate threshold the blocks in the one straddling bin fall on.
@@ -83,6 +86,9 @@ public:
     static constexpr int maxChannels = config::kMaxChannels;
     static constexpr int kMomentaryBlocks = 4;
     static constexpr int kShortTermBlocks = 30;
+    static constexpr int kTicksPerBlock = 10;
+    static constexpr int kMomentaryTicks = kMomentaryBlocks * kTicksPerBlock;
+    static constexpr int kShortTermTicks = kShortTermBlocks * kTicksPerBlock;
     static constexpr double kAbsoluteGate = -70.0;
     static constexpr double kHistogramMax = 30.0;
     static constexpr double kBinWidth = 0.02;
@@ -107,7 +113,7 @@ public:
         fs = (sampleRate > 0.0 && std::isfinite (sampleRate)) ? sampleRate : 48000.0;
         channels = std::clamp (numChannels, 0, maxChannels);
         filter = KWeighting::forSampleRate (fs);
-        subBlockLength = std::max<std::int64_t> (1, std::llround (fs * 0.1));
+        subBlockLength = std::max<std::int64_t> (kTicksPerBlock, std::llround (fs * 0.1));
         for (int ch = 0; ch < maxChannels; ++ch)
             channelWeight[static_cast<std::size_t> (ch)] = (weights != nullptr && ch < channels) ? std::max (0.0f, weights[ch]) : 1.0f;
 
@@ -123,6 +129,12 @@ public:
             f = FilterState {};
         subBlockEnergy = 0.0;
         subBlockCount = 0;
+        tickEnergy = 0.0;
+        tickIndex = 0;
+        // Before the windows have filled, the missing part counts as silence (as for sub-blocks).
+        const double nominalTick = static_cast<double> (subBlockLength) / kTicksPerBlock;
+        ticks.fill (Tick { 0.0, nominalTick });
+        tickPos = 0;
         recent.fill (0.0);
         recentPos = 0;
         completedSubBlocks = 0;
@@ -138,12 +150,13 @@ public:
         std::fill (rangeHist.begin(), rangeHist.end(), Bin {});
         integratedBins = rangeBins = UsedRange {};
         programmeSubBlocks = 0;
+        programmeTicks = 0;
         current.integrated = current.range = kNoValue;
         current.momentaryMax = current.shortTermMax = kNoValue;
         // Maxima restart once a full window of post-reset audio has been measured.
     }
 
-    /** Audio thread. Returns true if at least one 100 ms sub-block completed (results changed). */
+    /** Audio thread. Returns true if at least one tick (about 10 ms) completed (results changed). */
     bool process (const float* const* channelData, int numChannels, int numSamples) noexcept
     {
         const int n = std::min (numChannels, channels);
@@ -155,7 +168,7 @@ public:
         while (offset < numSamples)
         {
             const auto remaining = static_cast<std::int64_t> (numSamples - offset);
-            const int chunk = static_cast<int> (std::min (remaining, subBlockLength - subBlockCount));
+            const int chunk = static_cast<int> (std::min (remaining, tickEnd (tickIndex) - subBlockCount));
 
             double energy = 0.0;
             for (int ch = 0; ch < n; ++ch)
@@ -169,14 +182,27 @@ public:
                 energy *= 2.0;
 
             subBlockEnergy += energy;
+            tickEnergy += energy;
             subBlockCount += chunk;
             offset += chunk;
 
-            if (subBlockCount == subBlockLength)
+            if (subBlockCount == tickEnd (tickIndex))
             {
-                completeSubBlock (subBlockEnergy / static_cast<double> (subBlockLength));
-                subBlockEnergy = 0.0;
-                subBlockCount = 0;
+                const auto tickStart = tickIndex == 0 ? 0 : tickEnd (tickIndex - 1);
+                ticks[static_cast<std::size_t> (tickPos)] = Tick { tickEnergy, static_cast<double> (subBlockCount - tickStart) };
+                tickPos = (tickPos + 1) % kShortTermTicks;
+                tickEnergy = 0.0;
+                ++tickIndex;
+                ++programmeTicks;
+
+                if (subBlockCount == subBlockLength)
+                {
+                    completeSubBlock (subBlockEnergy / static_cast<double> (subBlockLength));
+                    subBlockEnergy = 0.0;
+                    subBlockCount = 0;
+                    tickIndex = 0;
+                }
+                completeTick();
                 updated = true;
             }
         }
@@ -257,6 +283,7 @@ public:
 
 private:
     struct FilterState { double s1 = 0, s2 = 0, h1 = 0, h2 = 0; };
+    struct Tick { double energy = 0.0; double samples = 0.0; };
     struct Bin { double energy = 0.0; std::uint64_t count = 0; };
     struct UsedRange
     {
@@ -296,6 +323,36 @@ private:
         return sum;
     }
 
+    /** End (in samples from the sub-block start) of tick t; the last one ends the sub-block. */
+    std::int64_t tickEnd (int t) const noexcept
+    {
+        return (subBlockLength * (t + 1)) / kTicksPerBlock;
+    }
+
+    void completeTick() noexcept
+    {
+        auto loudnessOfLast = [this] (int count)
+        {
+            double energy = 0.0, samples = 0.0;
+            for (int i = 1; i <= count; ++i)
+            {
+                const auto& t = ticks[static_cast<std::size_t> ((tickPos - i + kShortTermTicks) % kShortTermTicks)];
+                energy += t.energy;
+                samples += t.samples;
+            }
+            return static_cast<float> (energyToLufs (samples > 0.0 ? energy / samples : 0.0));
+        };
+
+        current.momentary = loudnessOfLast (kMomentaryTicks);
+        current.shortTerm = loudnessOfLast (kShortTermTicks);
+
+        // Maxima only count windows that lie entirely after the last programme reset.
+        if (programmeTicks >= kMomentaryTicks && current.momentary > current.momentaryMax)
+            current.momentaryMax = current.momentary;
+        if (programmeTicks >= kShortTermTicks && current.shortTerm > current.shortTermMax)
+            current.shortTermMax = current.shortTerm;
+    }
+
     void completeSubBlock (double meanEnergy) noexcept
     {
         recent[static_cast<std::size_t> (recentPos)] = meanEnergy;
@@ -311,16 +368,10 @@ private:
             return sum / count;
         };
 
+        // Gating and LRA use the sub-block windows (momentary / short-term themselves are
+        // published per tick by completeTick(), which runs right after this).
         const double mEnergy = meanOfLast (kMomentaryBlocks);
         const double sEnergy = meanOfLast (kShortTermBlocks);
-        current.momentary = static_cast<float> (energyToLufs (mEnergy));
-        current.shortTerm = static_cast<float> (energyToLufs (sEnergy));
-
-        // Maxima only count windows that lie entirely after the last programme reset.
-        if (programmeSubBlocks >= kMomentaryBlocks && current.momentary > current.momentaryMax)
-            current.momentaryMax = current.momentary;
-        if (programmeSubBlocks >= kShortTermBlocks && current.shortTerm > current.shortTermMax)
-            current.shortTermMax = current.shortTerm;
 
         // Gating block (400 ms, a new one every 100 ms) once 4 sub-blocks of this programme exist.
         if (programmeSubBlocks >= kMomentaryBlocks && completedSubBlocks >= kMomentaryBlocks)
@@ -363,6 +414,10 @@ private:
     std::array<float, maxChannels> channelWeight {};
     std::array<FilterState, maxChannels> filterState {};
     std::array<double, kShortTermBlocks> recent {};
+    std::array<Tick, kShortTermTicks> ticks {};
+    int tickPos = 0, tickIndex = 0;
+    double tickEnergy = 0.0;
+    std::int64_t programmeTicks = 0;      // since resetProgramme (maxima)
     int recentPos = 0;
     std::int64_t completedSubBlocks = 0;  // since resetAll (windows)
     std::int64_t programmeSubBlocks = 0;  // since resetProgramme (integrated / range)

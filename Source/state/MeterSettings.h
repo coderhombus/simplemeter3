@@ -26,7 +26,10 @@ namespace sm3::state
     toKeyValues() and fromKeyValues(). Missing keys keep their defaults, so older states load.
 */
 /** Bar shown next to the channel bars for loudness. */
-enum class LoudnessBar : int { Off = 0, Momentary = 1, ShortTerm = 2 };
+enum class LoudnessBar : int { Off = 0, Momentary = 1, ShortTerm = 2, Integrated = 3 };
+
+/** Tabs of the Meter Settings dialog; each can be reset to its defaults on its own. */
+enum class SettingsGroup : int { Measurement, Readouts, Holds, Playback, Scale, Display };
 
 struct MeterSettings
 {
@@ -41,7 +44,7 @@ struct MeterSettings
     /** Hold times offered in the UI (seconds; kHoldInfinite = until reset). */
     static constexpr float kHoldChoices[] = { 0.5f, 1.0f, 2.0f, 3.0f, 5.0f, 10.0f, kHoldInfinite };
     /** GUI frame-rate cap: 0 = display rate. */
-    static constexpr int kFrameRateChoices[] = { 0, 30, 60 };
+    static constexpr int kFrameRateChoices[] = { 0, 30, 60, 120 };
 
     // Measurement
     float rmsWindowMs = dsp::LevelMeter::kDefaultWindowMs;
@@ -93,7 +96,8 @@ struct MeterSettings
         s.tickStepDb = std::isfinite (s.tickStepDb) ? std::clamp (std::round (s.tickStepDb), 1.0f, 12.0f) : 6.0f;
         if (s.rmsHistory != dsp::RmsHistory::Exact && s.rmsHistory != dsp::RmsHistory::Millisecond)
             s.rmsHistory = dsp::RmsHistory::Exact;
-        if (s.loudnessBar != LoudnessBar::Off && s.loudnessBar != LoudnessBar::Momentary && s.loudnessBar != LoudnessBar::ShortTerm)
+        if (s.loudnessBar != LoudnessBar::Off && s.loudnessBar != LoudnessBar::Momentary && s.loudnessBar != LoudnessBar::ShortTerm
+            && s.loudnessBar != LoudnessBar::Integrated)
             s.loudnessBar = LoudnessBar::Off;
         s.holdSeconds = nearestHold (s.holdSeconds);
         s.holdPeakSeconds = nearestHold (s.holdPeakSeconds);
@@ -104,6 +108,52 @@ struct MeterSettings
         s.editorWidth  = std::clamp (s.editorWidth,  kMinEditorWidth,  kMaxEditorSize);
         s.editorHeight = std::clamp (s.editorHeight, kMinEditorHeight, kMaxEditorSize);
         return s;
+    }
+
+    /** Resets the settings of one dialog tab to their defaults; everything else is kept. */
+    void resetGroup (SettingsGroup group) noexcept
+    {
+        const MeterSettings d;
+        switch (group)
+        {
+            case SettingsGroup::Measurement:
+                rmsWindowMs = d.rmsWindowMs; rmsMode = d.rmsMode; rmsHistory = d.rmsHistory;
+                truePeakInput = d.truePeakInput; truePeakOutput = d.truePeakOutput;
+                loudnessInput = d.loudnessInput; loudnessOutput = d.loudnessOutput;
+                monoAsDualMono = d.monoAsDualMono;
+                break;
+            case SettingsGroup::Readouts:
+                showPeakReadout = d.showPeakReadout; showRmsReadout = d.showRmsReadout;
+                showMomentary = d.showMomentary; showShortTerm = d.showShortTerm;
+                showIntegrated = d.showIntegrated; showRange = d.showRange;
+                showLoudnessMax = d.showLoudnessMax; perChannelReadouts = d.perChannelReadouts;
+                showChannelLabels = d.showChannelLabels; loudnessBar = d.loudnessBar;
+                break;
+            case SettingsGroup::Holds:
+                holdSeconds = d.holdSeconds; independentHolds = d.independentHolds;
+                holdPeak = d.holdPeak; holdRms = d.holdRms; holdLoudness = d.holdLoudness;
+                holdPeakSeconds = d.holdPeakSeconds; holdRmsSeconds = d.holdRmsSeconds;
+                holdLoudnessSeconds = d.holdLoudnessSeconds;
+                break;
+            case SettingsGroup::Playback:
+                resetHoldsOnPlayback = d.resetHoldsOnPlayback;
+                resetLoudnessOnPlayback = d.resetLoudnessOnPlayback;
+                break;
+            case SettingsGroup::Scale:
+                range = d.range; tickStepDb = d.tickStepDb; showTickLabels = d.showTickLabels;
+                break;
+            case SettingsGroup::Display:
+                frameRateCap = d.frameRateCap;
+                break;
+        }
+    }
+
+    /** Every meter setting (all dialog tabs); editor preferences (menu items, size) are kept. */
+    void resetMeterSettings() noexcept
+    {
+        for (auto g : { SettingsGroup::Measurement, SettingsGroup::Readouts, SettingsGroup::Holds,
+                        SettingsGroup::Playback, SettingsGroup::Scale, SettingsGroup::Display })
+            resetGroup (g);
     }
 
     /** Snaps to the closest offered hold time (anything negative = infinite). */
@@ -220,7 +270,7 @@ struct MeterSettings
         if (auto v = get ("loudnessBar"))
         {
             const long bar = std::lround (*v);
-            s.loudnessBar = (bar >= 0 && bar <= 2) ? static_cast<LoudnessBar> (bar) : LoudnessBar::Off;
+            s.loudnessBar = (bar >= 0 && bar <= 3) ? static_cast<LoudnessBar> (bar) : LoudnessBar::Off;
         }
         readFloat ("holdSeconds", s.holdSeconds);
         readBool  ("independentHolds", s.independentHolds);

@@ -7,6 +7,7 @@
 #include "ui/ImGuiJuceInput.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 
 namespace
 {
+constexpr float kMeterWidth = 120.0f; // fixed: more channels make the bars narrower, not the meter wider
 constexpr float kFontSize = 16.0f * 0.9f; // logical pixels; ImGui rasterises at the framebuffer scale
 constexpr float kRackBottomHeight = 120.0f;
 const ImVec2 kMainWindowMinSize { 364.0f, 280.0f }; // fits inside the editor's minimum size
@@ -30,13 +32,37 @@ void itemTooltip (const char* text, ImGuiHoveredFlags delay = ImGuiHoveredFlags_
     ImGui::EndTooltip();
 }
 
-/** A row of buttons acting as one selector (like radio buttons, but horizontal and compact).
-    Returns true when the selection changed. */
-bool buttonSelector (const char* label, int& selected, const char* const* options, int numOptions)
+/** x (window-local) where a control of this width must start to end at the right edge of the
+    content region. Call at the start of a row. */
+float rightAlignedX (float controlWidth)
 {
+    return ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - controlWidth;
+}
+
+/** Setting row: the title on the left, the control (next item) right-justified. The control's
+    own label should be hidden ("##id"). */
+void settingRow (const char* title, float controlWidth)
+{
+    const float x = rightAlignedX (controlWidth);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted (title, ImGui::FindRenderedTextEnd (title));
+    ImGui::SameLine (x);
+}
+
+/** A row of buttons acting as one selector (like radio buttons, but horizontal and compact),
+    right-justified, with its title on the left. Returns true when the selection changed. */
+bool buttonSelector (const char* title, int& selected, const char* const* options, int numOptions)
+{
+    constexpr float spacing = 1.0f;
+    float width = spacing * static_cast<float> (numOptions - 1);
+    for (int i = 0; i < numOptions; ++i)
+        width += ImGui::CalcTextSize (options[i]).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+
+    ImGui::PushID (title);
+    settingRow (title, width);
     bool changed = false;
-    ImGui::PushID (label);
-    ImGui::PushStyleVar (ImGuiStyleVar_ItemSpacing, ImVec2 (1.0f, ImGui::GetStyle().ItemSpacing.y));
+    ImGui::PushStyleVar (ImGuiStyleVar_ItemSpacing, ImVec2 (spacing, ImGui::GetStyle().ItemSpacing.y));
+    ImGui::BeginGroup(); // one item for tooltips
     for (int i = 0; i < numOptions; ++i)
     {
         if (i > 0)
@@ -54,15 +80,14 @@ bool buttonSelector (const char* label, int& selected, const char* const* option
         if (isSelected)
             ImGui::PopStyleColor();
     }
+    ImGui::EndGroup();
     ImGui::PopStyleVar();
-    ImGui::SameLine (0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-    ImGui::TextUnformatted (label, ImGui::FindRenderedTextEnd (label));
     ImGui::PopID();
     return changed;
 }
 
 /** Hold-time selector over MeterSettings::kHoldChoices. */
-bool holdSelector (const char* label, float& seconds)
+bool holdSelector (const char* title, float& seconds)
 {
     static constexpr const char* kLabels[] = { "0.5 s", "1 s", "2 s", "3 s", "5 s", "10 s", "Inf" };
     static_assert (std::size (kLabels) == std::size (sm3::state::MeterSettings::kHoldChoices));
@@ -70,7 +95,7 @@ bool holdSelector (const char* label, float& seconds)
     for (int i = 0; i < static_cast<int> (std::size (kLabels)); ++i)
         if (sm3::state::MeterSettings::kHoldChoices[i] == seconds)
             index = i;
-    if (! buttonSelector (label, index, kLabels, static_cast<int> (std::size (kLabels))))
+    if (! buttonSelector (title, index, kLabels, static_cast<int> (std::size (kLabels))))
         return false;
     seconds = sm3::state::MeterSettings::kHoldChoices[index];
     return true;
@@ -357,15 +382,11 @@ void Simplemeter3AudioProcessorEditor::drawImGui (sm3::state::MeterSettings& set
 
         auto& inputMeter = audioProcessor.getMeter (Simplemeter3AudioProcessor::inputMeterIndex);
         auto& outputMeter = audioProcessor.getMeter (Simplemeter3AudioProcessor::outputMeterIndex);
-        const bool barSetting = settings.loudnessBar != sm3::state::LoudnessBar::Off;
 
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 framePadding = ImGui::GetStyle().FramePadding;
         const float meterHeight = std::max (1.0f, avail.y - (kRackBottomHeight + framePadding.y));
-        // Each meter is as wide as its channels need, but the two never take more than the window.
-        const float maxMeterWidth = std::max (1.0f, (avail.x - 4.0f * framePadding.x) * 0.5f);
-        const float inputWidth = std::min (maxMeterWidth, MeterView::preferredWidth (inputMeter.getNumChannels(), barSetting && inputMeter.isLoudnessActive()));
-        const float outputWidth = std::min (maxMeterWidth, MeterView::preferredWidth (outputMeter.getNumChannels(), barSetting && outputMeter.isLoudnessActive()));
+        const float inputWidth = kMeterWidth, outputWidth = kMeterWidth;
         const float centreWidth = std::max (1.0f, avail.x - inputWidth - outputWidth - 4.0f * framePadding.x);
         const ImGuiWindowFlags childFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar;
         const float dt = ImGui::GetIO().DeltaTime;
@@ -504,6 +525,7 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
     using sm3::dsp::LevelMeter;
     using sm3::dsp::MeterRange;
     using sm3::state::MeterSettings;
+    using sm3::state::SettingsGroup;
     const ImGuiSliderFlags sliderFlags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat;
     constexpr const char* kDialogName = "Meter Settings";
 
@@ -514,15 +536,16 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos (viewport->GetCenter(), ImGuiCond_Appearing, ImVec2 (0.5f, 0.5f));
+    // Fixed width (height follows the content), so right-justified controls line up on every tab
+    // and the dialog doesn't change width when switching tabs.
+    const float dialogWidth = ImGui::GetFontSize() * 28.0f;
+    ImGui::SetNextWindowSizeConstraints (ImVec2 (dialogWidth, 0.0f), ImVec2 (dialogWidth, FLT_MAX));
 
     // A regular (non-modal) popup: a click anywhere outside closes it, like a menu. ImGui
     // closes it at the end of the frame in which the click happened, and during that frame the
     // windows underneath are not hoverable, so the dismissing click never reaches the meters.
     if (! ImGui::BeginPopup (kDialogName, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
-
-    ImGui::TextUnformatted (kDialogName);
-    ImGui::Separator();
 
     auto tooltip = [] (const char* text) { itemTooltip (text); };
     auto checkbox = [&settingsChanged, &tooltip] (const char* label, bool& value, const char* tip)
@@ -531,6 +554,19 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         if (tip != nullptr)
             tooltip (tip);
     };
+
+    // Title bar: name on the left, "Reset All" on the right.
+    {
+        const char* resetAll = "Reset All";
+        settingRow (kDialogName, ImGui::CalcTextSize (resetAll).x + 2.0f * ImGui::GetStyle().FramePadding.x);
+        if (ImGui::Button (resetAll))
+        {
+            settings.resetMeterSettings();
+            settingsChanged = true;
+        }
+        tooltip ("Resets every setting on every tab of this dialog");
+    }
+    ImGui::Separator();
 
     // Right-click menu for a value: Copy / Paste / Reset. Works with the mouse only, so it does
     // not depend on the host passing Cmd/Ctrl+C/V to the plugin.
@@ -570,14 +606,23 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         ImGui::EndPopup();
     };
 
+    // Slider row: title left, slider right-justified.
+    const float sliderWidth = ImGui::GetFontSize() * 14.0f;
+    auto sliderRow = [&] (const char* title)
+    {
+        settingRow (title, sliderWidth);
+        ImGui::SetNextItemWidth (sliderWidth);
+    };
+
     const MeterSettings defaults;
-    ImGui::PushItemWidth (ImGui::GetFontSize() * 14.0f);
+    SettingsGroup activeTab = SettingsGroup::Measurement;
 
     if (ImGui::BeginTabBar ("##meterSettingsTabs"))
     {
         //======================================================================================
         if (ImGui::BeginTabItem ("Measurement"))
         {
+            activeTab = SettingsGroup::Measurement;
             ImGui::SeparatorText ("RMS");
 
             static constexpr const char* kModes[] = { "Sliding window", "Exponential" };
@@ -592,7 +637,8 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
                      "time constant. Uses no history, decays smoothly, but older audio\n"
                      "never fully drops out and transients read lower.");
 
-            settingsChanged |= ImGui::SliderFloat ("Window", &settings.rmsWindowMs, LevelMeter::kMinWindowMs,
+            sliderRow ("Window");
+            settingsChanged |= ImGui::SliderFloat ("##Window", &settings.rmsWindowMs, LevelMeter::kMinWindowMs,
                                                    LevelMeter::kMaxWindowMs, "%.1f ms", sliderFlags | ImGuiSliderFlags_Logarithmic);
             valueMenu ("##rmsWindowMenu", settings.rmsWindowMs, LevelMeter::kMinWindowMs, LevelMeter::kMaxWindowMs, defaults.rmsWindowMs, "%.1f");
             tooltip ("RMS integration time");
@@ -652,6 +698,7 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         //======================================================================================
         if (ImGui::BeginTabItem ("Readouts"))
         {
+            activeTab = SettingsGroup::Readouts;
             ImGui::SeparatorText ("Level");
             checkbox ("Peak", settings.showPeakReadout, "Highest peak since the last reset (dBTP when true peak is on)");
             checkbox ("RMS", settings.showRmsReadout, "Highest RMS since the last reset");
@@ -667,14 +714,17 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
             checkbox ("Show maximum", settings.showLoudnessMax,
                       "Adds the highest momentary / short-term value since the last\nloudness reset, in brackets");
 
-            static constexpr const char* kBars[] = { "Off", "Momentary", "Short-term" };
+            static constexpr const char* kBars[] = { "Off", "Momentary", "Short-term", "Integrated" };
             int bar = static_cast<int> (settings.loudnessBar);
             if (buttonSelector ("Loudness bar", bar, kBars, IM_ARRAYSIZE (kBars)))
             {
                 settings.loudnessBar = static_cast<sm3::state::LoudnessBar> (bar);
                 settingsChanged = true;
             }
-            tooltip ("Extra bar next to the channels, on the same dB scale\n(LUFS values read as dB).");
+            tooltip ("Extra bar next to the channels, on the same dB scale\n"
+                     "(LUFS values read as dB): momentary (M), short-term (S)\n"
+                     "or integrated (I) loudness. Labelled with the letter\n"
+                     "when channel labels are on.");
 
             ImGui::SeparatorText ("Channels");
             checkbox ("Channel labels", settings.showChannelLabels,
@@ -685,6 +735,7 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         //======================================================================================
         if (ImGui::BeginTabItem ("Holds"))
         {
+            activeTab = SettingsGroup::Holds;
             ImGui::SeparatorText ("Hold indicators");
             checkbox ("Peak", settings.holdPeak, "Line at the recent peak");
             ImGui::SameLine();
@@ -709,11 +760,11 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
             if (settings.independentHolds)
             {
                 if (ImGui::CollapsingHeader ("Peak hold", ImGuiTreeNodeFlags_DefaultOpen))
-                    settingsChanged |= holdSelector ("##peakHold", settings.holdPeakSeconds);
+                    settingsChanged |= holdSelector ("Hold time##peak", settings.holdPeakSeconds);
                 if (ImGui::CollapsingHeader ("RMS hold", ImGuiTreeNodeFlags_DefaultOpen))
-                    settingsChanged |= holdSelector ("##rmsHold", settings.holdRmsSeconds);
+                    settingsChanged |= holdSelector ("Hold time##rms", settings.holdRmsSeconds);
                 if (ImGui::CollapsingHeader ("Loudness hold", ImGuiTreeNodeFlags_DefaultOpen))
-                    settingsChanged |= holdSelector ("##loudnessHold", settings.holdLoudnessSeconds);
+                    settingsChanged |= holdSelector ("Hold time##loudness", settings.holdLoudnessSeconds);
             }
             ImGui::EndTabItem();
         }
@@ -721,6 +772,7 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         //======================================================================================
         if (ImGui::BeginTabItem ("Playback"))
         {
+            activeTab = SettingsGroup::Playback;
             ImGui::SeparatorText ("When playback starts");
             checkbox ("Reset holds", settings.resetHoldsOnPlayback,
                       "Clears holds and peak/RMS maxima each time the host starts playing");
@@ -736,24 +788,29 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         //======================================================================================
         if (ImGui::BeginTabItem ("Scale"))
         {
+            activeTab = SettingsGroup::Scale;
             // Min/max can't cross: each slider is bounded by the other.
             const float minLimit = settings.range.maxDb - MeterRange::kMinSpanDb;
-            settingsChanged |= ImGui::SliderFloat ("Minimum", &settings.range.minDb, MeterRange::kLowestMinDb, minLimit, "%.1f dB", sliderFlags);
+            sliderRow ("Minimum");
+            settingsChanged |= ImGui::SliderFloat ("##Minimum", &settings.range.minDb, MeterRange::kLowestMinDb, minLimit, "%.1f dB", sliderFlags);
             valueMenu ("##minMenu", settings.range.minDb, MeterRange::kLowestMinDb, minLimit, std::min (defaults.range.minDb, minLimit), "%.1f");
             tooltip ("Bottom of the meter scale");
 
             const float maxLimit = settings.range.minDb + MeterRange::kMinSpanDb;
-            settingsChanged |= ImGui::SliderFloat ("Maximum", &settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
+            sliderRow ("Maximum");
+            settingsChanged |= ImGui::SliderFloat ("##Maximum", &settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
             valueMenu ("##maxMenu", settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, std::max (defaults.range.maxDb, maxLimit), "%.1f");
             tooltip ("Top of the meter scale");
 
-            settingsChanged |= ImGui::SliderFloat ("Skew", &settings.range.skew, MeterRange::kMinSkew,
+            sliderRow ("Skew");
+            settingsChanged |= ImGui::SliderFloat ("##Skew", &settings.range.skew, MeterRange::kMinSkew,
                                                    MeterRange::kMaxSkew, "%.2f", sliderFlags | ImGuiSliderFlags_Logarithmic);
             valueMenu ("##skewMenu", settings.range.skew, MeterRange::kMinSkew, MeterRange::kMaxSkew, defaults.range.skew, "%.2f");
             tooltip ("Scale non-linearity. 1 = linear in dB;\nabove 1 gives more room to loud levels, below 1 to quiet ones.");
 
             int tickStep = static_cast<int> (settings.tickStepDb);
-            if (ImGui::SliderInt ("Tick Step", &tickStep, 1, 12, "%d dB", sliderFlags))
+            sliderRow ("Tick Step");
+            if (ImGui::SliderInt ("##Tick Step", &tickStep, 1, 12, "%d dB", sliderFlags))
             {
                 settings.tickStepDb = static_cast<float> (tickStep);
                 settingsChanged = true;
@@ -770,18 +827,21 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         //======================================================================================
         if (ImGui::BeginTabItem ("Display"))
         {
-            static constexpr const char* kRates[] = { "Display", "30 fps", "60 fps" };
+            activeTab = SettingsGroup::Display;
+            static constexpr const char* kRates[] = { "Display", "30", "60", "120" };
+            static_assert (std::size (kRates) == std::size (MeterSettings::kFrameRateChoices));
             int rate = 0;
             for (int i = 0; i < IM_ARRAYSIZE (kRates); ++i)
                 if (MeterSettings::kFrameRateChoices[i] == settings.frameRateCap)
                     rate = i;
-            if (buttonSelector ("Frame rate", rate, kRates, IM_ARRAYSIZE (kRates)))
+            if (buttonSelector ("Frame rate (fps)", rate, kRates, IM_ARRAYSIZE (kRates)))
             {
                 settings.frameRateCap = MeterSettings::kFrameRateChoices[rate];
                 settingsChanged = true;
             }
             tooltip ("Limits how often the meters are redrawn, to save CPU/GPU.\n"
-                     "Display: every screen refresh. Readings are not affected:\n"
+                     "Display: every screen refresh (a cap above the display's\n"
+                     "refresh rate has no effect). Readings are not affected:\n"
                      "peaks between frames are kept and holds are timed in seconds.");
             ImGui::EndTabItem();
         }
@@ -789,22 +849,15 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         ImGui::EndTabBar();
     }
 
-    ImGui::PopItemWidth();
     ImGui::Spacing();
     ImGui::Separator();
 
     if (ImGui::Button ("Reset to Defaults"))
     {
-        // Everything in this dialog; editor preferences (menu items, size) are kept.
-        MeterSettings reset = defaults;
-        reset.autoHideTabBar = settings.autoHideTabBar;
-        reset.allowKeyboardInput = settings.allowKeyboardInput;
-        reset.editorWidth = settings.editorWidth;
-        reset.editorHeight = settings.editorHeight;
-        settings = reset;
+        settings.resetGroup (activeTab);
         settingsChanged = true;
     }
-    tooltip ("Resets every setting in this dialog");
+    tooltip ("Resets the settings on this tab");
     ImGui::SameLine();
     // Escape closes the dialog unless it is cancelling a typed value or a context menu is open.
     if (ImGui::Button ("Close") || (ImGui::IsWindowFocused() && ! ImGui::IsAnyItemActive() && ImGui::IsKeyPressed (ImGuiKey_Escape, false)))

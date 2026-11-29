@@ -6,7 +6,7 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | # | Check | Expected |
 | --- | --- | --- |
 | 1 | Mono and stereo tracks; signal on one channel only | Bar count matches (M, or L/R); only that channel's bar moves |
-| 2 | Track with 6 (5.1), 12 (7.1.4), 16 and 64 channels; then 66 | One bar per channel; meters widen up to half the window each; with Channel labels on, names match the host's layout (discrete: 1..N). Above 64 the plugin refuses the layout |
+| 2 | Track with 6 (5.1), 12 (7.1.4), 16 and 64 channels; then 66 | One bar per channel; the meters keep their width (bars get narrower; per-channel values and labels are hidden when they don't fit); with Channel labels on, names match the host's layout (discrete: 1..N). Above 64 the plugin refuses the layout |
 | 3 | Change project sample rate, buffer size, channel pins with the editor open, while playing | No crash; RMS window (ms) unchanged |
 | 4 | Four instances with editors open; close two | Remaining editors respond to mouse and keyboard |
 | 5 | Open A and B; close only A's window; open B's Settings menu | Menu opens (regression for the old shared "backend active" flag) |
@@ -26,7 +26,9 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | 16 | REAPER loudness: render a reference file (EBU 3341 cases from the EBU site) through the track; compare M/S/I/LRA with REAPER's own LUFS meter (JS: Loudness Meter) | Within 0.1 LU (I, M, S), 1 LU (LRA). True peak within 0.2 dB of REAPER's true-peak readout |
 | 17 | Playback: "Reset holds" on, "Reset loudness" off (default); stop/start, loop, seek while playing | Holds reset on each start only (not on loop wraps or seeks); integrated keeps accumulating. With "Reset loudness" on, integrated restarts on each start. Render (offline): resets once at the start |
 | 18 | Right-click a meter: Reset Holds / Reset Loudness; Settings menu: same items | Holds and maxima clear; Reset Loudness clears I, LRA and M/S maxima (bars keep moving) |
-| 19 | Frame rate 30 / 60 / Display (Meter Settings > Display) | Animation rate changes; peak readouts still catch single-sample impulses (check 8) at 30 fps |
+| 19 | Frame rate 30 / 60 / 120 / Display (Meter Settings > Display) | Animation rate changes (120 only on a display of 120 Hz or more); peak readouts still catch single-sample impulses (check 8) at 30 fps |
+| 21 | Loudness bar M / S / I with channel labels on; watch it next to the peak bars | Letter under the bar matches; the M and S bars move as smoothly as the level bars (updated every 10 ms) |
+| 22 | Meter Settings: change settings on two tabs; "Reset to Defaults" on one tab; then "Reset All" | Only the current tab resets; Reset All resets every tab (menu items and window size kept) |
 | 20 | Independent hold times: set peak 0.5 s, loudness Inf | Peak hold falls quickly; loudness hold line stays until clicked |
 | 15 | Retina: compare text edges with a zoomed screenshot; drag the window between a Retina and a non-Retina display | Text crisp at both; UI fills the window; clicks land where drawn |
 

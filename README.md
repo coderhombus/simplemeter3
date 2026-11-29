@@ -83,7 +83,11 @@ xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests
   (5.1, 7.1.4, ambisonic, 64 discrete; 65 refused), layout names and loudness weights,
   `processBlock` metering, reset on playback start (fake play head), no allocation in
   `processBlock` with every feature on, concurrent UI reads, state save/load (including
-  corrupt and old states) and repeated editor open/close with two instances. Editor tests need a display. On a headless Linux
+  corrupt and old states) and repeated editor open/close with two instances.
+  `MeterViewTests.cpp` drives the meter UI headlessly (ImGui + ImPlot without a window or
+  GPU, mouse input injected): peak / true-peak source, loudness bar and its M/S/I label,
+  readout rows, hold timing (frame-rate independent), playback resets, click and right-click
+  menu, what hides when channels are narrow, and no allocation while drawing. Editor tests need a display. On a headless Linux
   machine use Xvfb: `Xvfb :99 & DISPLAY=:99 xmake run simplemeter3_HostTests`.
   `SM3_VISUAL=1 xmake run simplemeter3_HostTests visual` opens an editor fed with a known
   signal (L: -6 dBFS peak / -9.01 dBFS RMS, R: -20 / -23.01) for a visual check.

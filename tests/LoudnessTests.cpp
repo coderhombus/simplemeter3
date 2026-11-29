@@ -162,6 +162,61 @@ TEST_CASE ("Loudness: histogram gating matches an exact block-list reference")
     CHECK_NEAR (m.getResults().integrated, reference, 0.05);
 }
 
+TEST_CASE ("Loudness: momentary / short-term update every 10 ms and match a sliding reference")
+{
+    // Reference: K-weighted energy per sample, then the mean over the last 400 ms / 3 s ending at
+    // each 10 ms tick. At 44.1 kHz ticks are 441 samples; sub-blocks 4410.
+    for (const double fs : { 44100.0, 48000.0 })
+    {
+        const int tick = static_cast<int> (fs / 100.0);
+        auto m = makeStereo (fs);
+        const auto k = KWeighting::forSampleRate (fs);
+        struct Biquad { double b[3], a[3], s1 = 0, s2 = 0; double run (double x) { const double y = b[0] * x + s1; s1 = b[1] * x - a[1] * y + s2; s2 = b[2] * x - a[2] * y; return y; } };
+        Biquad shelf, hp;
+        std::copy (k.shelfB, k.shelfB + 3, shelf.b); std::copy (k.shelfA, k.shelfA + 3, shelf.a);
+        std::copy (k.hpB, k.hpB + 3, hp.b);         std::copy (k.hpA, k.hpA + 3, hp.a);
+
+        std::mt19937 rng (3);
+        std::uniform_real_distribution<float> u (-1.0f, 1.0f);
+        std::vector<double> energy; // per sample, both channels (same signal on both)
+        std::vector<float> buf (static_cast<size_t> (tick));
+        int updates = 0, checked = 0;
+        float previousMomentary = LoudnessMeter::kNoValue;
+        int changes = 0;
+        for (int t = 0; t < 500; ++t) // 5 s, level changes every 170 ms
+        {
+            const float amp = 0.02f + 0.3f * static_cast<float> ((t / 17) % 5);
+            for (int i = 0; i < tick; ++i)
+            {
+                buf[static_cast<size_t> (i)] = amp * u (rng);
+                const double y = hp.run (shelf.run (buf[static_cast<size_t> (i)]));
+                energy.push_back (2.0 * y * y);
+            }
+            const float* p[2] = { buf.data(), buf.data() };
+            updates += m.process (p, 2, tick) ? 1 : 0;
+
+            const auto meanOfLast = [&] (std::size_t n)
+            {
+                double sum = 0.0;
+                for (std::size_t i = energy.size() - n; i < energy.size(); ++i) sum += energy[i];
+                return LoudnessMeter::energyToLufs (sum / static_cast<double> (n));
+            };
+            const auto mWindow = static_cast<std::size_t> (fs * 0.4), sWindow = static_cast<std::size_t> (fs * 3.0);
+            if (energy.size() >= sWindow)
+            {
+                CHECK_NEAR (m.getResults().momentary, meanOfLast (mWindow), 0.01);
+                CHECK_NEAR (m.getResults().shortTerm, meanOfLast (sWindow), 0.01);
+                ++checked;
+            }
+            if (m.getResults().momentary != previousMomentary) ++changes;
+            previousMomentary = m.getResults().momentary;
+        }
+        CHECK (updates == 500);  // a result every tick
+        CHECK (changes > 450);   // and the momentary value actually moves (not only every 100 ms)
+        CHECK (checked > 150);
+    }
+}
+
 TEST_CASE ("Loudness: block size does not change the result; resets; weights; dual mono")
 {
     std::vector<float> results;

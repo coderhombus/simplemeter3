@@ -9,6 +9,7 @@
 
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "AllocationCounter.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -20,11 +21,17 @@
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 //==============================================================================
-// Allocation counter: counts operator new on threads that opted in (the simulated audio thread).
-namespace
+// Allocation counter: counts operator new on threads that opted in (see AllocationCounter.h).
+namespace sm3test
 {
 thread_local bool countAllocations = false;
 std::atomic<long> allocationCount { 0 };
+} // namespace sm3test
+
+namespace
+{
+using sm3test::countAllocations;
+using sm3test::allocationCount;
 
 void* countedAlloc (std::size_t size)
 {

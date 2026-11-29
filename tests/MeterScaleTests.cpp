@@ -156,7 +156,10 @@ MeterSettings roundTrip (const MeterSettings& in)
 }
 } // namespace
 
-TEST_CASE ("MeterSettings: round trip")
+namespace
+{
+/** Every setting changed from its default. */
+MeterSettings allNonDefault()
 {
     MeterSettings s;
     s.rmsWindowMs = 1234.5f;
@@ -181,8 +184,61 @@ TEST_CASE ("MeterSettings: round trip")
     s.holdPeakSeconds = 0.5f; s.holdRmsSeconds = 10.0f; s.holdLoudnessSeconds = MeterSettings::kHoldInfinite;
     s.resetHoldsOnPlayback = true; s.resetLoudnessOnPlayback = true;
     s.frameRateCap = 30;
+    return s;
+}
+} // namespace
+
+TEST_CASE ("MeterSettings: round trip")
+{
+    const auto s = allNonDefault();
     CHECK (roundTrip (s) == s);
     CHECK (roundTrip (MeterSettings {}) == MeterSettings {});
+    auto integratedBar = MeterSettings {};
+    integratedBar.loudnessBar = sm3::state::LoudnessBar::Integrated;
+    integratedBar.frameRateCap = 120;
+    CHECK (roundTrip (integratedBar) == integratedBar);
+}
+
+TEST_CASE ("MeterSettings: per-tab reset and reset all")
+{
+    using sm3::state::SettingsGroup;
+    const auto custom = allNonDefault();
+    CHECK (custom != MeterSettings {});
+
+    // Reset all: every meter setting back to default, editor preferences kept.
+    auto expected = MeterSettings {};
+    expected.autoHideTabBar = custom.autoHideTabBar;
+    expected.allowKeyboardInput = custom.allowKeyboardInput;
+    expected.editorWidth = custom.editorWidth;
+    expected.editorHeight = custom.editorHeight;
+    auto all = custom;
+    all.resetMeterSettings();
+    CHECK (all == expected);
+
+    // Each tab changes something, and only its own settings: resetting the other tabs
+    // afterwards completes the full reset, and resetting only the others leaves it untouched.
+    const SettingsGroup groups[] = { SettingsGroup::Measurement, SettingsGroup::Readouts, SettingsGroup::Holds,
+                                     SettingsGroup::Playback, SettingsGroup::Scale, SettingsGroup::Display };
+    for (auto g : groups)
+    {
+        auto one = custom;
+        one.resetGroup (g);
+        CHECK (one != custom);
+        CHECK (one != expected);
+
+        auto others = custom;
+        for (auto h : groups)
+            if (h != g)
+                others.resetGroup (h);
+        CHECK (others != expected);
+        others.resetGroup (g);
+        CHECK (others == expected);
+    }
+
+    auto scale = custom;
+    scale.resetGroup (SettingsGroup::Scale);
+    CHECK (scale.range == MeterSettings {}.range);
+    CHECK (scale.rmsWindowMs == custom.rmsWindowMs);
 }
 
 TEST_CASE ("MeterSettings: missing, invalid and out-of-range values")

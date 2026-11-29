@@ -34,16 +34,38 @@ public:
     /** Channel names for the labels; call when the processor's layout generation changes. */
     void setLayout (const sm3::ChannelLayoutInfo& layout);
 
-    /** Width that fits this many channel bars (plus the loudness bar) at a readable size. */
-    static float preferredWidth (int numChannels, bool loudnessBar) noexcept;
-
     /** Clears holds, max readouts and the peak bars' fall (click on the meter, playback reset). */
     void resetHolds (MeterHoldState& hold) noexcept;
 
-private:
     static constexpr int kMaxChannels = sm3::config::kMaxChannels;
     static constexpr int kMaxSlots = kMaxChannels + 1; // channels + loudness bar
     static constexpr int kMaxRows = 8;
+
+    /** What the last draw() showed, in numbers (for tests and diagnostics). Bars are 0..1 of
+        the meter height; dB values are before scaling; holds are kFloorDb when not shown. */
+    struct Frame
+    {
+        struct Row { char text[48] {}; };
+
+        int numChannels = 0;
+        int slots = 0;                       // channel bars + loudness bar
+        int loudnessSlot = -1;               // -1: no loudness bar
+        const char* loudnessLabel = "";      // "M", "S" or "I"
+        bool truePeak = false;               // peak values are true peak
+        std::array<float, kMaxChannels> peakDb {}, rmsDb {};
+        std::array<float, kMaxSlots> peakBars {}, rmsBars {};
+        float loudnessBar = 0.0f, loudnessDb = sm3::dsp::kFloorDb;
+        std::array<float, kMaxChannels> peakHoldDb {}, rmsHoldDb {};
+        float loudnessHoldDb = sm3::dsp::kFloorDb;
+        std::array<Row, kMaxRows> rows {};   // summary readouts, top to bottom
+        int numRows = 0;
+        bool perChannelReadouts = false;     // shown (enabled and wide enough)
+        bool channelLabels = false;          // shown (enabled and they fit)
+    };
+
+    const Frame& lastFrame() const noexcept { return frame; }
+
+private:
 
     void updateScale (const sm3::state::MeterSettings& settings, float scaleHeightPx, float labelHeightPx);
     void updateAxisLabels (int numChannels, int loudnessSlot, const char* loudnessLabel);
@@ -71,13 +93,9 @@ private:
 
     // Per-frame data (fixed capacity)
     std::array<float, kMaxSlots> xs {};
-    std::array<float, kMaxChannels> peakDb {};
-    std::array<float, kMaxChannels> rmsDb {};
-    std::array<float, kMaxSlots> peakBars {};
-    std::array<float, kMaxSlots> rmsBars {};
+    Frame frame;
     std::array<sm3::dsp::PeakBallistics, kMaxChannels> ballistics {};
     std::array<sm3::dsp::HoldIndicator, kMaxChannels> peakHolds {};
     std::array<sm3::dsp::HoldIndicator, kMaxChannels> rmsHolds {};
     sm3::dsp::HoldIndicator loudnessHold {};
-    float loudnessBarDb = sm3::dsp::kFloorDb;
 };

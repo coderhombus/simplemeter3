@@ -69,12 +69,6 @@ void formatLoudness (char* out, std::size_t size, const char* label, float value
     else                     std::snprintf (m, sizeof (m), "-INF");
     std::snprintf (out, size, "%s %s (%s)", label, v, m);
 }
-
-struct Row
-{
-    char text[48];
-    ImVec4 colour;
-};
 } // namespace
 
 //==============================================================================
@@ -86,12 +80,6 @@ MeterView::MeterView (const char* title, bool axisOnRightToUse)
         xs[static_cast<size_t> (i)] = static_cast<float> (i);
         axisPositions[static_cast<size_t> (i)] = i;
     }
-}
-
-float MeterView::preferredWidth (int numChannels, bool loudnessBar) noexcept
-{
-    const int slots = std::max (1, numChannels + (loudnessBar ? 1 : 0));
-    return std::max (120.0f, 45.0f + 38.0f * static_cast<float> (slots));
 }
 
 void MeterView::setLayout (const sm3::ChannelLayoutInfo& layout)
@@ -163,10 +151,17 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
     const int numChannels = std::clamp (meter.getNumChannels(), 0, kMaxChannels);
     const bool truePeak = meter.isTruePeakActive();
     const bool loudness = meter.isLoudnessActive();
-    const bool showLoudnessBar = loudness && settings.loudnessBar != LoudnessBar::Off && numChannels > 0;
-    const bool barIsMomentary = settings.loudnessBar == LoudnessBar::Momentary;
+    const auto barKind = settings.loudnessBar;
+    const bool showLoudnessBar = loudness && barKind != LoudnessBar::Off && numChannels > 0;
     const int loudnessSlot = showLoudnessBar ? numChannels : -1;
     const int slots = numChannels + (showLoudnessBar ? 1 : 0);
+    const char* loudnessLabel = barKind == LoudnessBar::Momentary ? "M" : barKind == LoudnessBar::ShortTerm ? "S" : "I";
+
+    frame.numChannels = numChannels;
+    frame.slots = slots;
+    frame.loudnessSlot = loudnessSlot;
+    frame.loudnessLabel = showLoudnessBar ? loudnessLabel : "";
+    frame.truePeak = truePeak;
 
     // Resets requested by the audio side (playback start) apply even if the editor was closed.
     if (const auto generation = meter.getHoldResetGeneration(); generation != hold.seenResetGeneration)
@@ -175,7 +170,7 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
         resetHolds (hold);
     }
 
-    updateAxisLabels (numChannels, loudnessSlot, barIsMomentary ? "M" : "S");
+    updateAxisLabels (numChannels, loudnessSlot, loudnessLabel);
 
     // Scale height (plot minus the label row) and label size, for the tick layout.
     const ImVec2 plotSize = ImGui::GetContentRegionAvail();
@@ -183,6 +178,7 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
     const float slotWidthEstimate = (plotSize.x - 30.0f) / static_cast<float> (std::max (1, slots));
     const bool labelChannels = settings.showChannelLabels && slots > 0
                                && slotWidthEstimate >= ImGui::CalcTextSize ("Lfe").x + 2.0f;
+    frame.channelLabels = labelChannels;
     const float axisRow = labelChannels ? labelHeight + 2.0f * ImPlot::GetStyle().LabelPadding.y : 0.0f;
     updateScale (settings, std::max (1.0f, plotSize.y - axisRow), labelHeight * 1.15f);
     const auto& range = cachedRange;
@@ -195,15 +191,17 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
         const auto i = static_cast<size_t> (ch);
         const float samplePeak = meter.getLevel().takePeak (ch);
         const float tp = meter.takeTruePeak (ch); // both are always drained
-        peakDb[i] = gainToDb (truePeak ? tp : samplePeak);
-        rmsDb[i]  = gainToDb (meter.getLevel().getRms (ch));
-        framePeakDb = std::max (framePeakDb, peakDb[i]);
-        frameRmsDb  = std::max (frameRmsDb, rmsDb[i]);
+        frame.peakDb[i] = gainToDb (truePeak ? tp : samplePeak);
+        frame.rmsDb[i]  = gainToDb (meter.getLevel().getRms (ch));
+        framePeakDb = std::max (framePeakDb, frame.peakDb[i]);
+        frameRmsDb  = std::max (frameRmsDb, frame.rmsDb[i]);
 
-        peakBars[i] = dbToNormalised (ballistics[i].step (peakDb[i], deltaSeconds), range);
-        rmsBars[i]  = dbToNormalised (rmsDb[i], range);
-        if (peakHoldTime != 0.0f) peakHolds[i].step (peakDb[i], peakHoldTime, deltaSeconds);
-        if (rmsHoldTime != 0.0f)  rmsHolds[i].step (rmsDb[i], rmsHoldTime, deltaSeconds);
+        frame.peakBars[i] = dbToNormalised (ballistics[i].step (frame.peakDb[i], deltaSeconds), range);
+        frame.rmsBars[i]  = dbToNormalised (frame.rmsDb[i], range);
+        if (peakHoldTime != 0.0f) peakHolds[i].step (frame.peakDb[i], peakHoldTime, deltaSeconds);
+        if (rmsHoldTime != 0.0f)  rmsHolds[i].step (frame.rmsDb[i], rmsHoldTime, deltaSeconds);
+        frame.peakHoldDb[i] = peakHoldTime != 0.0f ? peakHolds[i].heldDb : kFloorDb;
+        frame.rmsHoldDb[i]  = rmsHoldTime != 0.0f ? rmsHolds[i].heldDb : kFloorDb;
     }
     hold.maxPeakDb = std::max (hold.maxPeakDb, framePeakDb);
     hold.maxRmsDb  = std::max (hold.maxRmsDb, frameRmsDb);
@@ -211,21 +209,61 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
     const auto lufs = meter.getLoudness();
     const float momentaryPeak = meter.takeMomentaryPeak(); // drained every frame
     const float shortTermPeak = meter.takeShortTermPeak();
-    float loudnessBarValue = 0.0f;
+    frame.loudnessBar = 0.0f;
+    frame.loudnessDb = kFloorDb;
+    frame.loudnessHoldDb = kFloorDb;
     if (showLoudnessBar)
     {
-        const float latest = barIsMomentary ? lufs.momentary : lufs.shortTerm;
-        const float sinceLastFrame = barIsMomentary ? momentaryPeak : shortTermPeak;
-        loudnessBarDb = std::isfinite (latest) ? latest : kFloorDb;
-        loudnessBarValue = dbToNormalised (loudnessBarDb, range);
+        // Latest value for the bar; the largest value since the last frame for the hold, so a
+        // short burst between frames still reaches the hold line.
+        float latest = lufs.integrated, sinceLastFrame = lufs.integrated;
+        if (barKind == LoudnessBar::Momentary)      { latest = lufs.momentary; sinceLastFrame = momentaryPeak; }
+        else if (barKind == LoudnessBar::ShortTerm) { latest = lufs.shortTerm; sinceLastFrame = shortTermPeak; }
+        frame.loudnessDb = std::isfinite (latest) ? std::max (latest, kFloorDb) : kFloorDb;
+        frame.loudnessBar = dbToNormalised (frame.loudnessDb, range);
         if (loudHoldTime != 0.0f)
-            loudnessHold.step (std::isfinite (sinceLastFrame) ? sinceLastFrame : loudnessBarDb, loudHoldTime, deltaSeconds);
+        {
+            loudnessHold.step (std::isfinite (sinceLastFrame) ? sinceLastFrame : frame.loudnessDb, loudHoldTime, deltaSeconds);
+            frame.loudnessHoldDb = loudnessHold.heldDb;
+        }
+    }
+
+    // --- Summary readouts (top): the chosen rows, in a fixed order ---------------------------
+    std::array<ImVec4, kMaxRows> rowColours {};
+    frame.numRows = 0;
+    auto addRow = [&] (const ImVec4& colour) -> char*
+    {
+        const auto r = static_cast<size_t> (frame.numRows++);
+        rowColours[r] = colour;
+        return frame.rows[r].text;
+    };
+    constexpr auto rowSize = sizeof (Frame::Row::text);
+    if (settings.showPeakReadout)
+    {
+        char value[16];
+        formatReadout (hold.maxPeakDb, value, sizeof (value));
+        std::snprintf (addRow (colourFor (hold.maxPeakDb, false)), rowSize, truePeak ? "%s TP" : "%s", value);
+    }
+    if (settings.showRmsReadout)
+        formatReadout (hold.maxRmsDb, addRow (colourFor (hold.maxRmsDb, true)), rowSize);
+    if (loudness)
+    {
+        if (settings.showMomentary)  formatLoudness (addRow (kLightGrey), rowSize, "M", lufs.momentary, settings.showLoudnessMax, lufs.momentaryMax);
+        if (settings.showShortTerm)  formatLoudness (addRow (kLightGrey), rowSize, "S", lufs.shortTerm, settings.showLoudnessMax, lufs.shortTermMax);
+        if (settings.showIntegrated) formatLoudness (addRow (kLightGrey), rowSize, "I", lufs.integrated);
+        if (settings.showRange)
+        {
+            char* t = addRow (kLightGrey);
+            if (std::isfinite (lufs.range)) std::snprintf (t, rowSize, "LRA %.1f", static_cast<double> (lufs.range));
+            else                            std::snprintf (t, rowSize, "LRA  --");
+        }
     }
 
     // --- Plot --------------------------------------------------------------------------------
     ImPlot::PushStyleVar (ImPlotStyleVar_PlotPadding, ImVec2 (0, 0));
     ImPlot::PushStyleVar (ImPlotStyleVar_PlotBorderSize, 0.0f);
 
+    frame.perChannelReadouts = false;
     if (ImPlot::BeginPlot (plotId.c_str(), plotSize, ImPlotFlags_CanvasOnly | ImPlotFlags_NoFrame))
     {
         ImPlotAxisFlags yFlags = ImPlotAxisFlags_LockMax | ImPlotAxisFlags_NoHighlight;
@@ -246,14 +284,14 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
         if (numChannels > 0)
         {
             ImPlot::SetNextFillStyle (kDarkGrey);
-            ImPlot::PlotBars ("Peak", xs.data(), peakBars.data(), numChannels, kBarWidth);
+            ImPlot::PlotBars ("Peak", xs.data(), frame.peakBars.data(), numChannels, kBarWidth);
             ImPlot::SetNextFillStyle (kLightGrey);
-            ImPlot::PlotBars ("RMS", xs.data(), rmsBars.data(), numChannels, kBarWidth);
+            ImPlot::PlotBars ("RMS", xs.data(), frame.rmsBars.data(), numChannels, kBarWidth);
         }
         if (showLoudnessBar)
         {
             ImPlot::SetNextFillStyle (kLoudnessBlue);
-            ImPlot::PlotBars ("Loudness", &xs[static_cast<size_t> (loudnessSlot)], &loudnessBarValue, 1, kBarWidth);
+            ImPlot::PlotBars ("Loudness", &xs[static_cast<size_t> (loudnessSlot)], &frame.loudnessBar, 1, kBarWidth);
         }
 
         // Hold indicators
@@ -261,51 +299,27 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
         for (int ch = 0; ch < numChannels; ++ch)
         {
             const auto i = static_cast<size_t> (ch);
-            if (peakHoldTime != 0.0f && peakHolds[i].heldDb > kFloorDb)
-                drawHoldLine (ch, dbToNormalised (peakHolds[i].heldDb, range), ImGui::GetColorU32 (colourFor (peakHolds[i].heldDb, false)));
-            if (rmsHoldTime != 0.0f && rmsHolds[i].heldDb > kFloorDb)
-                drawHoldLine (ch, dbToNormalised (rmsHolds[i].heldDb, range), ImGui::GetColorU32 (colourFor (rmsHolds[i].heldDb, true)));
+            if (frame.peakHoldDb[i] > kFloorDb)
+                drawHoldLine (ch, dbToNormalised (frame.peakHoldDb[i], range), ImGui::GetColorU32 (colourFor (frame.peakHoldDb[i], false)));
+            if (frame.rmsHoldDb[i] > kFloorDb)
+                drawHoldLine (ch, dbToNormalised (frame.rmsHoldDb[i], range), ImGui::GetColorU32 (colourFor (frame.rmsHoldDb[i], true)));
         }
-        if (showLoudnessBar && loudHoldTime != 0.0f && loudnessHold.heldDb > kFloorDb)
-            drawHoldLine (loudnessSlot, dbToNormalised (loudnessHold.heldDb, range), ImGui::GetColorU32 (kLoudnessBlue));
+        if (frame.loudnessHoldDb > kFloorDb)
+            drawHoldLine (loudnessSlot, dbToNormalised (frame.loudnessHoldDb, range), ImGui::GetColorU32 (kLoudnessBlue));
         ImPlot::PopPlotClipRect();
 
         ImGui::PushFont (nullptr, ImGui::GetStyle().FontSizeBase * kTextScale);
 
-        // Summary readouts (top): the chosen rows, in a fixed order.
-        std::array<Row, kMaxRows> rows {};
-        int numRows = 0;
-        auto addRow = [&] (const ImVec4& colour) -> char* { rows[static_cast<size_t> (numRows)].colour = colour; return rows[static_cast<size_t> (numRows++)].text; };
-        if (settings.showPeakReadout)
-        {
-            char value[16];
-            formatReadout (hold.maxPeakDb, value, sizeof (value));
-            std::snprintf (addRow (colourFor (hold.maxPeakDb, false)), sizeof (Row::text), truePeak ? "%s TP" : "%s", value);
-        }
-        if (settings.showRmsReadout)
-            formatReadout (hold.maxRmsDb, addRow (colourFor (hold.maxRmsDb, true)), sizeof (Row::text));
-        if (loudness)
-        {
-            if (settings.showMomentary)  formatLoudness (addRow (kLightGrey), sizeof (Row::text), "M", lufs.momentary, settings.showLoudnessMax, lufs.momentaryMax);
-            if (settings.showShortTerm)  formatLoudness (addRow (kLightGrey), sizeof (Row::text), "S", lufs.shortTerm, settings.showLoudnessMax, lufs.shortTermMax);
-            if (settings.showIntegrated) formatLoudness (addRow (kLightGrey), sizeof (Row::text), "I", lufs.integrated);
-            if (settings.showRange)
-            {
-                char* t = addRow (kLightGrey);
-                if (std::isfinite (lufs.range)) std::snprintf (t, sizeof (Row::text), "LRA %.1f", static_cast<double> (lufs.range));
-                else                            std::snprintf (t, sizeof (Row::text), "LRA  --");
-            }
-        }
-
         const double xCentre = (std::max (1, slots) - 1) * 0.5;
         const double yTop = 1.0 - dbSpanToNormalised (kReadoutTopOffsetDb, range);
-        for (int r = 0; r < numRows; ++r)
-            shadowedText (rows[static_cast<size_t> (r)].text, xCentre, yTop - kReadoutGap * r, rows[static_cast<size_t> (r)].colour);
+        for (int r = 0; r < frame.numRows; ++r)
+            shadowedText (frame.rows[static_cast<size_t> (r)].text, xCentre, yTop - kReadoutGap * r, rowColours[static_cast<size_t> (r)]);
 
         // Per-channel readouts (bottom), when each channel is wide enough for the text.
         const float slotWidth = ImPlot::GetPlotSize().x / static_cast<float> (std::max (1, slots));
         const bool perChannelFits = slotWidth >= ImGui::CalcTextSize ("-90.00").x * 1.05f;
-        if (settings.perChannelReadouts && perChannelFits)
+        frame.perChannelReadouts = settings.perChannelReadouts && perChannelFits && (settings.showPeakReadout || settings.showRmsReadout);
+        if (frame.perChannelReadouts)
         {
             char text[16];
             for (int ch = 0; ch < numChannels; ++ch)
@@ -313,13 +327,13 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
                 double y = kBottomReadoutY;
                 if (settings.showPeakReadout)
                 {
-                    formatReadout (peakDb[static_cast<size_t> (ch)], text, sizeof (text));
+                    formatReadout (frame.peakDb[static_cast<size_t> (ch)], text, sizeof (text));
                     shadowedText (text, ch, y, kMediumGrey);
                     y -= kReadoutGap;
                 }
                 if (settings.showRmsReadout)
                 {
-                    formatReadout (rmsDb[static_cast<size_t> (ch)], text, sizeof (text));
+                    formatReadout (frame.rmsDb[static_cast<size_t> (ch)], text, sizeof (text));
                     shadowedText (text, ch, y, kDarkGrey);
                 }
             }
