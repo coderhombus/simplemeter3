@@ -166,8 +166,26 @@ void ImGuiJuceInput::newFrame (float displayWidth, float displayHeight, float fr
         draining.swap (pending);
     }
 
-    for (const auto& e : draining)
+    // ImGui's input trickling only separates events of the *same* key across frames. If a
+    // modifier is released in the same batch as a key press (fast chord, or a slow frame),
+    // both would apply in one frame and Ctrl/Cmd+C would arrive as a plain C. So a modifier
+    // change after a key press ends this frame's batch; the rest waits for the next frame.
+    bool keyPressedThisFrame = false;
+    std::size_t consumed = 0;
+
+    for (; consumed < draining.size(); ++consumed)
     {
+        const auto& e = draining[consumed];
+
+        if (e.type == Event::Type::key)
+        {
+            const bool isModifier = (e.code & ImGuiMod_Mask_) != 0;
+            if (isModifier && keyPressedThisFrame)
+                break;
+            if (! isModifier && e.down)
+                keyPressedThisFrame = true;
+        }
+
         switch (e.type)
         {
             case Event::Type::mousePos:
@@ -189,6 +207,12 @@ void ImGuiJuceInput::newFrame (float displayWidth, float displayHeight, float fr
                     io.AddInputCharacter (e.character);
                 break;
         }
+    }
+
+    if (consumed < draining.size())
+    {
+        const std::scoped_lock lock (queueMutex);
+        pending.insert (pending.begin(), draining.begin() + static_cast<std::ptrdiff_t> (consumed), draining.end());
     }
     draining.clear();
 }
@@ -313,8 +337,11 @@ bool ImGuiJuceInput::keyPressed (const juce::KeyPress& key, juce::Component*)
 
     pushModifiers (key.getModifiers());
 
+    const bool isShortcut = key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown();
+    DBG ("SimpleMeter3 key: " << key.getTextDescription()); // debug builds: shows whether the host forwards shortcuts
+
     // Paste: fetch the clipboard here, on the message thread, before ImGui asks for it.
-    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'V' || key.getKeyCode() == 'v'))
+    if (isShortcut && (key.getKeyCode() == 'V' || key.getKeyCode() == 'v'))
     {
         const auto text = juce::SystemClipboard::getTextFromClipboard().toStdString();
         const std::scoped_lock lock (queueMutex);
@@ -329,14 +356,26 @@ bool ImGuiJuceInput::keyPressed (const juce::KeyPress& key, juce::Component*)
         ev.down = true;
         push (ev);
 
-        const bool alreadyDown = std::any_of (keysDown.begin(), keysDown.end(),
-                                              [&] (const juce::KeyPress& k) { return k.getKeyCode() == key.getKeyCode(); });
-        if (! alreadyDown)
-            keysDown.push_back (key);
+        if (isShortcut)
+        {
+            // Shortcuts (Cmd/Ctrl + key) are a press, not a held key. macOS sends no key-up for
+            // Cmd+key equivalents, so polling would keep the key "down" until Cmd is released and
+            // a second Cmd+C / Cmd+V would not register. Release it right away instead; ImGui
+            // trickles the down/up pair over two frames.
+            ev.down = false;
+            push (ev);
+        }
+        else
+        {
+            const bool alreadyDown = std::any_of (keysDown.begin(), keysDown.end(),
+                                                  [&] (const juce::KeyPress& k) { return k.getKeyCode() == key.getKeyCode(); });
+            if (! alreadyDown)
+                keysDown.push_back (key);
+        }
     }
 
     const auto ch = key.getTextCharacter();
-    if (ch >= 32 && ch != 127 && ! key.getModifiers().isCommandDown() && ! key.getModifiers().isCtrlDown())
+    if (ch >= 32 && ch != 127 && ! isShortcut)
     {
         Event ev { Event::Type::character };
         ev.character = static_cast<unsigned int> (ch);

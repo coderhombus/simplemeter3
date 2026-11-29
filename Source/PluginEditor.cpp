@@ -7,6 +7,7 @@
 #include "ui/ImGuiJuceInput.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace
 {
@@ -14,6 +15,18 @@ constexpr float kFontSize = 16.0f * 0.9f; // logical pixels; ImGui rasterises at
 constexpr float kMeterWidth = 120.0f;
 constexpr float kRackBottomHeight = 120.0f;
 const ImVec2 kMainWindowMinSize { 364.0f, 280.0f }; // fits inside the editor's minimum size
+
+/** Tooltip for the last item, wrapped to a readable width. */
+void itemTooltip (const char* text, ImGuiHoveredFlags delay = ImGuiHoveredFlags_DelayShort)
+{
+    if (! ImGui::IsItemHovered (delay))
+        return;
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos (ImGui::GetFontSize() * 24.0f);
+    ImGui::TextUnformatted (text);
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+}
 
 /** Sets the editor's ImGui and ImPlot contexts current on the calling thread for a scope. */
 struct ScopedContexts
@@ -102,9 +115,6 @@ Simplemeter3AudioProcessorEditor::~Simplemeter3AudioProcessorEditor()
 
 void Simplemeter3AudioProcessorEditor::resized()
 {
-    displayWidth.store (getWidth(), std::memory_order_relaxed);
-    displayHeight.store (getHeight(), std::memory_order_relaxed);
-
     const int w = getWidth(), h = getHeight();
     audioProcessor.updateSettings ([w, h] (sm3::state::MeterSettings& s) {
         s.editorWidth = w;
@@ -138,9 +148,17 @@ void Simplemeter3AudioProcessorEditor::renderOpenGL()
 
     const ScopedContexts scope (imguiContext, implotContext);
 
-    input->newFrame (static_cast<float> (displayWidth.load (std::memory_order_relaxed)),
-                     static_cast<float> (displayHeight.load (std::memory_order_relaxed)),
-                     static_cast<float> (glContext.getRenderingScale()));
+    // Size ImGui from the viewport JUCE set up for *this* frame, not from the component.
+    // The component size changes on the message thread before JUCE updates the GL viewport
+    // (resized() runs before componentMovedOrResized()), so a frame could otherwise lay out at
+    // the new size and draw into the old surface: the whole UI is scaled, which shows as
+    // shaking while the window is resized.
+    GLint viewport[4] = {};
+    juce::gl::glGetIntegerv (juce::gl::GL_VIEWPORT, viewport);
+    const auto scale = static_cast<float> (glContext.getRenderingScale());
+    if (viewport[2] <= 0 || viewport[3] <= 0 || scale <= 0.0f)
+        return;
+    input->newFrame (static_cast<float> (viewport[2]) / scale, static_cast<float> (viewport[3]) / scale, scale);
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
 
@@ -194,34 +212,8 @@ void Simplemeter3AudioProcessorEditor::drawImGui (sm3::state::MeterSettings& set
 
     if (ImGui::Begin ("Default · Main", nullptr, windowFlags))
     {
-        if (ImGui::BeginMenuBar())
-        {
-            drawSettingsMenu (settings, settingsChanged);
-
-            if (ImGui::BeginMenu ("Help"))
-            {
-                if (ImGui::BeginTable ("MouseTable", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg))
-                {
-                    auto row = [] (const char* action, const char* effect)
-                    {
-                        ImGui::TableNextRow();
-                        ImGui::TableSetColumnIndex (0);
-                        ImGui::TextUnformatted (action);
-                        ImGui::TableSetColumnIndex (1);
-                        ImGui::TextUnformatted (effect);
-                    };
-                   #if JUCE_MAC
-                    row ("Cmd + Click slider", "Type a value");
-                   #else
-                    row ("Ctrl + Click slider", "Type a value");
-                   #endif
-                    row ("Click max readout", "Reset peak/RMS hold");
-                    ImGui::EndTable();
-                }
-                ImGui::EndMenu();
-            }
-            ImGui::EndMenuBar();
-        }
+        drawMenuBar (settings, settingsChanged);
+        drawMeterSettingsDialog (settings, settingsChanged);
 
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 framePadding = ImGui::GetStyle().FramePadding;
@@ -253,74 +245,149 @@ void Simplemeter3AudioProcessorEditor::drawImGui (sm3::state::MeterSettings& set
     ImGui::PopStyleVar();
 }
 
-void Simplemeter3AudioProcessorEditor::drawSettingsMenu (sm3::state::MeterSettings& settings, bool& settingsChanged)
+void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& settings, bool& settingsChanged)
+{
+    if (! ImGui::BeginMenuBar())
+        return;
+
+    auto tooltip = [] (const char* text) { itemTooltip (text, ImGuiHoveredFlags_DelayNormal); };
+
+    if (ImGui::BeginMenu ("Settings"))
+    {
+        // "..." = opens a dialog (the dialog itself is drawn by drawMeterSettingsDialog()).
+        if (ImGui::MenuItem ("Meters..."))
+            meterSettingsRequested = true;
+        tooltip ("Measurement and scale settings for both meters");
+
+        ImGui::Separator();
+
+        // Checkboxes keep the tick on the left and leave the menu open while toggling.
+        settingsChanged |= ImGui::Checkbox ("Show Tab Bar", &settings.autoHideTabBar);
+        tooltip ("Shows the docking tab button (top-left corner)");
+        settingsChanged |= ImGui::Checkbox ("Allow Keyboard Input", &settings.allowKeyboardInput);
+        tooltip ("Lets the plugin take keyboard focus from the host (needed to type values)");
+
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu ("Help"))
+    {
+        if (ImGui::BeginMenu ("Mouse & Keyboard"))
+        {
+            if (ImGui::BeginTable ("Shortcuts", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+            {
+                auto row = [] (const char* action, const char* effect)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex (0);
+                    ImGui::TextUnformatted (action);
+                    ImGui::TableSetColumnIndex (1);
+                    ImGui::TextUnformatted (effect);
+                };
+               #if JUCE_MAC
+                constexpr const char* typeValue = "Cmd + Click slider";
+                constexpr const char* copyPaste = "Cmd + C / Cmd + V";
+               #else
+                constexpr const char* typeValue = "Ctrl + Click slider";
+                constexpr const char* copyPaste = "Ctrl + C / Ctrl + V";
+               #endif
+                row ("Click meter", "Reset peak and RMS holds");
+                row (typeValue, "Type a value");
+                row ("Enter / Esc", "Apply / cancel a typed value");
+                row (copyPaste, "Copy / paste a typed value");
+                ImGui::EndTable();
+            }
+            ImGui::EndMenu();
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled ("%s %s", JucePlugin_Name, JucePlugin_VersionString);
+        ImGui::EndMenu();
+    }
+
+    ImGui::EndMenuBar();
+}
+
+void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::MeterSettings& settings, bool& settingsChanged)
 {
     using sm3::dsp::LevelMeter;
     using sm3::dsp::MeterRange;
     const ImGuiSliderFlags sliderFlags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat;
+    constexpr const char* kDialogName = "Meter Settings";
 
-    if (! ImGui::BeginMenu ("Settings"))
+    // Opened from the menu, but drawn here at window level: a popup drawn inside a menu would
+    // disappear as soon as the menu closes.
+    if (std::exchange (meterSettingsRequested, false))
+        ImGui::OpenPopup (kDialogName);
+
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos (viewport->GetCenter(), ImGuiCond_Appearing, ImVec2 (0.5f, 0.5f));
+
+    bool open = true;
+    if (! ImGui::BeginPopupModal (kDialogName, &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
 
-    if (ImGui::MenuItem ("Show Tab Bar", nullptr, settings.autoHideTabBar))
+    auto tooltip = [] (const char* text) { itemTooltip (text); };
+    ImGui::PushItemWidth (ImGui::GetFontSize() * 14.0f);
+
+    ImGui::SeparatorText ("Measurement");
+
+    static constexpr const char* kModes[] = { "Sliding window", "Exponential" };
+    int mode = static_cast<int> (settings.rmsMode);
+    if (ImGui::Combo ("RMS Mode", &mode, kModes, IM_ARRAYSIZE (kModes)))
     {
-        settings.autoHideTabBar = ! settings.autoHideTabBar;
+        settings.rmsMode = static_cast<sm3::dsp::RmsMode> (mode);
         settingsChanged = true;
     }
-    if (ImGui::MenuItem ("Allow Keyboard Input", nullptr, settings.allowKeyboardInput))
+    tooltip ("Sliding window: true RMS over the window length.\nExponential: the window length is the time constant.");
+
+    settingsChanged |= ImGui::SliderFloat ("RMS Window", &settings.rmsWindowMs, LevelMeter::kMinWindowMs,
+                                           LevelMeter::kMaxWindowMs, "%.1f ms", sliderFlags | ImGuiSliderFlags_Logarithmic);
+    tooltip ("RMS integration time");
+
+    ImGui::SeparatorText ("Scale");
+
+    // Min/max can't cross: each slider is bounded by the other.
+    settingsChanged |= ImGui::SliderFloat ("Minimum", &settings.range.minDb, MeterRange::kLowestMinDb,
+                                           settings.range.maxDb - MeterRange::kMinSpanDb, "%.1f dB", sliderFlags);
+    tooltip ("Bottom of the meter scale");
+
+    settingsChanged |= ImGui::SliderFloat ("Maximum", &settings.range.maxDb, settings.range.minDb + MeterRange::kMinSpanDb,
+                                           MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
+    tooltip ("Top of the meter scale");
+
+    settingsChanged |= ImGui::SliderFloat ("Skew", &settings.range.skew, MeterRange::kMinSkew,
+                                           MeterRange::kMaxSkew, "%.2f", sliderFlags | ImGuiSliderFlags_Logarithmic);
+    tooltip ("Scale non-linearity. 1 = linear in dB; above 1 gives more room to loud levels, below 1 to quiet ones.");
+
+    int tickStep = static_cast<int> (settings.tickStepDb);
+    if (ImGui::SliderInt ("Tick Step", &tickStep, 1, 12, "%d dB", sliderFlags))
     {
-        settings.allowKeyboardInput = ! settings.allowKeyboardInput;
+        settings.tickStepDb = static_cast<float> (tickStep);
         settingsChanged = true;
     }
+    tooltip ("Spacing of the scale ticks. Where the scale is compressed, labels are thinned so they don't overlap; where it is stretched, extra labels are added.");
 
-    if (ImGui::Button ("-> Meters", { -1, 0 }))
-        meterSettingsOpen = true;
-    if (meterSettingsOpen)
-        ImGui::OpenPopup ("Meter Settings");
+    settingsChanged |= ImGui::Checkbox ("Show Scale Values", &settings.showTickLabels);
+    tooltip ("Shows the dB values next to the scale");
 
-    if (ImGui::BeginPopupModal ("Meter Settings", &meterSettingsOpen))
+    ImGui::PopItemWidth();
+    ImGui::Spacing();
+    ImGui::Separator();
+
+    if (ImGui::Button ("Reset to Defaults"))
     {
-        auto tooltip = [] (const char* text) { if (ImGui::IsItemHovered()) ImGui::SetTooltip ("%s", text); };
-
-        static constexpr const char* kModes[] = { "Sliding window", "Exponential" };
-        int mode = static_cast<int> (settings.rmsMode);
-        if (ImGui::Combo ("RMS Mode", &mode, kModes, IM_ARRAYSIZE (kModes)))
-        {
-            settings.rmsMode = static_cast<sm3::dsp::RmsMode> (mode);
-            settingsChanged = true;
-        }
-        tooltip ("Sliding window: true RMS over the window. Exponential: the window is the time constant.");
-
-        settingsChanged |= ImGui::Checkbox ("Meter Values", &settings.showTickLabels);
-        tooltip ("Shows the dB values on the meter scale");
-
-        settingsChanged |= ImGui::SliderFloat ("RMS Window", &settings.rmsWindowMs, LevelMeter::kMinWindowMs,
-                                               LevelMeter::kMaxWindowMs, "%.1f ms", sliderFlags);
-        tooltip ("RMS integration time in milliseconds");
-
-        settingsChanged |= ImGui::SliderFloat ("Skew Factor", &settings.range.skew, MeterRange::kMinSkew,
-                                               MeterRange::kMaxSkew, "%.1f", sliderFlags);
-        tooltip ("Meter non-linearity");
-
-        // Min/max sliders can't cross: each is bounded by the other.
-        settingsChanged |= ImGui::SliderFloat ("Meter Min", &settings.range.minDb, MeterRange::kLowestMinDb,
-                                               settings.range.maxDb - MeterRange::kMinSpanDb, "%.1f dB", sliderFlags);
-        tooltip ("Bottom of the meter scale");
-
-        settingsChanged |= ImGui::SliderFloat ("Meter Max", &settings.range.maxDb, settings.range.minDb + MeterRange::kMinSpanDb,
-                                               MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
-        tooltip ("Top of the meter scale");
-
-        int tickStep = static_cast<int> (settings.tickStepDb);
-        if (ImGui::SliderInt ("Tick Step", &tickStep, 1, 12, "%d dB", sliderFlags))
-        {
-            settings.tickStepDb = static_cast<float> (tickStep);
-            settingsChanged = true;
-        }
-        tooltip ("Meter tick interval in dB");
-
-        ImGui::EndPopup();
+        const sm3::state::MeterSettings defaults;
+        settings.rmsMode = defaults.rmsMode;
+        settings.rmsWindowMs = defaults.rmsWindowMs;
+        settings.range = defaults.range;
+        settings.tickStepDb = defaults.tickStepDb;
+        settings.showTickLabels = defaults.showTickLabels;
+        settingsChanged = true;
     }
+    ImGui::SameLine();
+    if (ImGui::Button ("Close") || ! open || (ImGui::IsKeyPressed (ImGuiKey_Escape, false) && ! ImGui::IsAnyItemActive()))
+        ImGui::CloseCurrentPopup();
 
-    ImGui::EndMenu();
+    ImGui::EndPopup();
 }

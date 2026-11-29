@@ -41,7 +41,8 @@ private:
     void openGLContextClosing() override;
 
     void drawImGui (sm3::state::MeterSettings& settings, bool& settingsChanged);
-    void drawSettingsMenu (sm3::state::MeterSettings& settings, bool& settingsChanged);
+    void drawMenuBar (sm3::state::MeterSettings& settings, bool& settingsChanged);
+    void drawMeterSettingsDialog (sm3::state::MeterSettings& settings, bool& settingsChanged);
     void saveLayout();
 
     Simplemeter3AudioProcessor& audioProcessor;
@@ -54,10 +55,7 @@ private:
 
     MeterView inputView  { "Input", false };
     MeterView outputView { "Output", true };
-    bool meterSettingsOpen = false; // GL thread
-
-    // Message thread -> GL thread
-    std::atomic<int> displayWidth { 0 }, displayHeight { 0 };
+    bool meterSettingsRequested = false; // GL thread
 
     static constexpr bool kShowMetricsWindow = false; // debugging aids
     static constexpr bool kShowStyleEditor = false;

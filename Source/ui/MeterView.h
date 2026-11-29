@@ -30,7 +30,7 @@ public:
 private:
     static constexpr int kMaxChannels = sm3::config::kMaxChannels;
 
-    void updateScale (const sm3::state::MeterSettings& settings);
+    void updateScale (const sm3::state::MeterSettings& settings, float scaleHeightPx, float labelHeightPx);
     void setChannelLabels (int numChannels);
 
     std::string plotId;
@@ -39,6 +39,8 @@ private:
     // Cached scale
     sm3::dsp::MeterRange cachedRange { 0.0f, 0.0f, 0.0f };
     float cachedTickStep = -1.0f;
+    float cachedHeightPx = -1.0f;
+    float cachedLabelHeightPx = -1.0f;
     std::vector<double> tickPositions;
     std::vector<std::string> tickLabelText;
     std::vector<const char*> tickLabels;

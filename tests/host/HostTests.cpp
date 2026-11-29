@@ -234,6 +234,7 @@ TEST_CASE ("Host: editor open/close cycles, before and after prepareToPlay")
 TEST_CASE ("Host: visual check (SM3_VISUAL=1 only)")
 {
     // Opens one editor and feeds a 1 kHz sine at -6 dBFS (L) and -20 dBFS (R) for
+    // (with SM3_VISUAL_BURST, 0 dBFS for the first second)
     // SM3_VISUAL_SECONDS (default 6) so a screenshot can be compared with the expected levels:
     // L peak -6.0 / RMS -9.0 dBFS, R peak -20.0 / RMS -23.0 dBFS.
     if (std::getenv ("SM3_VISUAL") == nullptr || ! hasDisplay())
@@ -259,11 +260,13 @@ TEST_CASE ("Host: visual check (SM3_VISUAL=1 only)")
     long n = 0;
     while (juce::Time::getMillisecondCounterHiRes() - start < seconds * 1000.0)
     {
+        // SM3_VISUAL_BURST: the first second is at 0 dBFS, so the max holds read 0.00 until reset.
+        const bool burst = std::getenv ("SM3_VISUAL_BURST") != nullptr && n < 48000;
         for (int i = 0; i < 128; ++i, ++n)
         {
             const float s = std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * float (n % 48000) / 48000.0f);
-            buffer.setSample (0, i, 0.5011872f * s);  // -6 dBFS
-            buffer.setSample (1, i, 0.1f * s);        // -20 dBFS
+            buffer.setSample (0, i, (burst ? 1.0f : 0.5011872f) * s);  // -6 dBFS
+            buffer.setSample (1, i, (burst ? 1.0f : 0.1f) * s);        // -20 dBFS
         }
         p->processBlock (buffer, midi);
         juce::Thread::sleep (2); // ~ real time at 128 samples / 48 kHz

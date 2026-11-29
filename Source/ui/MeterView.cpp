@@ -3,7 +3,6 @@
 #include "../PluginProcessor.h"
 #include "../dsp/LevelMeter.h"
 #include "../imgui/core/imgui.h"
-#include "../imgui/core/imgui_internal.h" // ImRect
 #include "../imgui/implot/implot.h"
 #include "../state/MeterSettings.h"
 
@@ -52,14 +51,6 @@ void shadowedText (const char* text, double x, double y, const ImVec4& colour)
     ImPlot::PopStyleColor();
 }
 
-/** True if the mouse is over a readout-sized box centred on plot coordinates (x, y). */
-bool isOverReadout (double x, double y)
-{
-    const ImVec2 size = ImGui::CalcTextSize (kWidestReadout);
-    const ImVec2 centre = ImPlot::PlotToPixels (x, y);
-    const ImRect box (centre.x - size.x * 0.5f, centre.y - size.y, centre.x + size.x * 0.5f, centre.y + size.y);
-    return box.Contains (ImGui::GetMousePos());
-}
 } // namespace
 
 //==============================================================================
@@ -70,15 +61,20 @@ MeterView::MeterView (const char* title, bool axisOnRightToUse)
         xs[static_cast<size_t> (ch)] = static_cast<float> (ch);
 }
 
-void MeterView::updateScale (const sm3::state::MeterSettings& settings)
+void MeterView::updateScale (const sm3::state::MeterSettings& settings, float scaleHeightPx, float labelHeightPx)
 {
-    if (settings.range == cachedRange && settings.tickStepDb == cachedTickStep)
+    // Whole pixels: avoid relaying out every frame for sub-pixel changes.
+    scaleHeightPx = std::round (scaleHeightPx);
+    if (settings.range == cachedRange && settings.tickStepDb == cachedTickStep
+        && scaleHeightPx == cachedHeightPx && labelHeightPx == cachedLabelHeightPx)
         return;
 
     cachedRange = settings.range;
     cachedTickStep = settings.tickStepDb;
+    cachedHeightPx = scaleHeightPx;
+    cachedLabelHeightPx = labelHeightPx;
 
-    const auto ticks = makeTicks (cachedRange, cachedTickStep);
+    const auto ticks = layoutTicks (cachedRange, cachedTickStep, scaleHeightPx, labelHeightPx);
     tickPositions.clear();
     tickLabelText.clear();
     tickLabels.clear();
@@ -110,11 +106,17 @@ void MeterView::setChannelLabels (int numChannels)
 
 void MeterView::draw (sm3::dsp::LevelMeter& meter, MeterHoldState& hold, const sm3::state::MeterSettings& settings, float deltaSeconds)
 {
-    updateScale (settings);
-    const auto& range = cachedRange;
-
     const int numChannels = std::clamp (meter.getNumChannels(), 0, kMaxChannels);
     setChannelLabels (numChannels);
+    const bool labelChannels = numChannels > 0 && numChannels <= kMaxLabelledChannels;
+
+    // Height of the scale in pixels (plot minus the channel-label row) and of a scale label,
+    // so the tick labels can be laid out without overlapping (see dsp::layoutTicks).
+    const ImVec2 plotSize = ImGui::GetContentRegionAvail();
+    const float labelHeight = ImGui::GetTextLineHeight();
+    const float axisRow = labelChannels ? labelHeight + 2.0f * ImPlot::GetStyle().LabelPadding.y : 0.0f;
+    updateScale (settings, std::max (1.0f, plotSize.y - axisRow), labelHeight * 1.15f);
+    const auto& range = cachedRange;
 
     // Measurements (raw) and what is drawn (scaled, with peak ballistics).
     float framePeakDb = kFloorDb, frameRmsDb = kFloorDb;
@@ -132,7 +134,6 @@ void MeterView::draw (sm3::dsp::LevelMeter& meter, MeterHoldState& hold, const s
     hold.maxPeakDb = std::max (hold.maxPeakDb, framePeakDb);
     hold.maxRmsDb  = std::max (hold.maxRmsDb, frameRmsDb);
 
-    const ImVec2 plotSize = ImGui::GetContentRegionAvail();
     ImPlot::PushStyleVar (ImPlotStyleVar_PlotPadding, ImVec2 (0, 0));
     ImPlot::PushStyleVar (ImPlotStyleVar_PlotBorderSize, 0.0f);
 
@@ -142,7 +143,6 @@ void MeterView::draw (sm3::dsp::LevelMeter& meter, MeterHoldState& hold, const s
         if (axisOnRight)                yFlags |= ImPlotAxisFlags_Opposite;
         if (! settings.showTickLabels)  yFlags |= ImPlotAxisFlags_NoTickLabels;
 
-        const bool labelChannels = numChannels > 0 && numChannels <= kMaxLabelledChannels;
         const ImPlotAxisFlags xFlags = labelChannels
             ? (ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_NoTickMarks | ImPlotAxisFlags_NoHighlight | ImPlotAxisFlags_NoMenus)
             : ImPlotAxisFlags_NoDecorations;
@@ -167,14 +167,6 @@ void MeterView::draw (sm3::dsp::LevelMeter& meter, MeterHoldState& hold, const s
         const double xCentre = (std::max (1, numChannels) - 1) * 0.5;
         const double yTop = 1.0 - dbSpanToNormalised (kReadoutTopOffsetDb, range);
 
-        // Max-hold readouts: click either to reset.
-        if (ImPlot::IsPlotHovered() && (isOverReadout (xCentre, yTop) || isOverReadout (xCentre, yTop - kReadoutGap)))
-        {
-            ImGui::SetMouseCursor (ImGuiMouseCursor_Hand);
-            if (ImGui::IsMouseClicked (ImGuiMouseButton_Left))
-                hold = MeterHoldState {};
-        }
-
         char text[16];
         formatReadout (hold.maxPeakDb, text, sizeof (text));
         shadowedText (text, xCentre, yTop, colourFor (hold.maxPeakDb, false));
@@ -197,4 +189,19 @@ void MeterView::draw (sm3::dsp::LevelMeter& meter, MeterHoldState& hold, const s
         ImPlot::EndPlot();
     }
     ImPlot::PopStyleVar (2);
+
+    // Click anywhere on the meter (bars, scale, readouts) to reset the max holds and peak bars.
+    // The meter's child window is the hit area: popups, menus and the settings dialog on top of
+    // it block the hover, so clicks meant for them never reset the meter. ImPlot makes its
+    // canvas the active item on mouse-down, hence AllowWhenBlockedByActiveItem.
+    if (ImGui::IsWindowHovered (ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+    {
+        ImGui::SetMouseCursor (ImGuiMouseCursor_Hand);
+        if (ImGui::IsMouseClicked (ImGuiMouseButton_Left))
+        {
+            hold = MeterHoldState {};
+            for (auto& b : ballistics)
+                b.reset();
+        }
+    }
 }
