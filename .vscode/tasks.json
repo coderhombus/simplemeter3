@@ -9,6 +9,16 @@
             "problemMatcher": ["$gcc"]
         },
         {
+            // Used by "Debug VST3 in REAPER": REAPER only runs one instance, so a running
+            // copy is quit first (normally, so unsaved projects still prompt; cancelling
+            // the prompt cancels the launch). Then build. Keep the app path in sync
+            // with "program" in launch.json.
+            "label": "xmake: build (quit REAPER first)",
+            "type": "shell",
+            "command": "osascript -e 'if application \"/Applications/REAPER_plain/REAPER_plain.app\" is running then tell application \"/Applications/REAPER_plain/REAPER_plain.app\" to quit' && while pgrep -x REAPER >/dev/null; do sleep 0.2; done && xmake build -y",
+            "problemMatcher": ["$gcc"]
+        },
+        {
             "label": "xmake: switch to debug",
             "type": "shell",
             "command": "xmake f -m debug -y",

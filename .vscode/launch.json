@@ -1,7 +1,7 @@
 {
-    // Debugging uses the CodeLLDB extension (vadimcn.vscode-lldb).
+    // Debug configurations for VS Code (CodeLLDB extension) and Gram/Zed, which read this file too.
     // - These expect a debug build (the default; `xmake f -m debug`).
-    // - DBG() output and JUCE assertion messages appear in the DEBUG CONSOLE.
+    // - DBG() output and JUCE assertion messages appear in the debug console.
     // - A failing jassert stops in the debugger like a breakpoint.
     // - xmake/juce.lldbinit makes juce::String, Identifier, File, Array, ... readable.
     "version": "0.2.0",
@@ -11,25 +11,27 @@
             "type": "lldb",
             "request": "launch",
             "preLaunchTask": "xmake: build",
-            "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3",
-            "osx": {
-                "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3.app/Contents/MacOS/simplemeter3"
+            "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3.app/Contents/MacOS/simplemeter3",
+            "linux": {
+                "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3"
             },
             "cwd": "${workspaceFolder}",
             "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
             "terminal": "console"
         },
         {
-            // Builds (which also copies the VST3 into your plug-in folder), then starts
-            // your DAW / plugin host under the debugger. Load the plugin in the host;
-            // breakpoints in your code will hit and DBG() prints here.
-            // Note: hosts with Apple's hardened runtime (Logic, Live, ...) refuse debuggers;
-            // REAPER, Bitwig and JUCE's AudioPluginHost work.
-            "name": "Debug VST3 in host",
+            // Quits REAPER if it is running (you get its normal save prompt), builds,
+            // which also copies the VST3 into your plug-in folder, then starts REAPER
+            // under the debugger. Load the plugin in REAPER: breakpoints hit and DBG()
+            // prints here.
+            // To use another host, change "program" here and the app path in the
+            // "xmake: build (quit REAPER first)" task in tasks.json. Hosts with Apple's
+            // hardened runtime (Logic, Live, ...) refuse debuggers.
+            "name": "Debug VST3 in REAPER",
             "type": "lldb",
             "request": "launch",
-            "preLaunchTask": "xmake: build",
-            "program": "${input:pluginHost}",
+            "preLaunchTask": "xmake: build (quit REAPER first)",
+            "program": "/Applications/REAPER_plain/REAPER_plain.app/Contents/MacOS/REAPER",
             "cwd": "${workspaceFolder}",
             "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
             "terminal": "console"
@@ -42,14 +44,6 @@
             "request": "attach",
             "pid": "${command:pickMyProcess}",
             "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"]
-        }
-    ],
-    "inputs": [
-        {
-            "id": "pluginHost",
-            "type": "promptString",
-            "description": "Path to the plugin host executable",
-            "default": "/Applications/REAPER_plain/REAPER_plain.app/Contents/MacOS/REAPER"
         }
     ]
 }

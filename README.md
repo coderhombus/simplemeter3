@@ -68,10 +68,9 @@ get full code completion and navigation once you've built once.
 CodeLLDB, xmake). `Cmd/Ctrl+Shift+B` builds, and the Run & Debug panel has the
 debug configurations described under *Debugging*.
 
-**Zed / Gram**: open the folder. clangd picks up the compile database by itself.
-Build and run with `task: spawn` (tasks in `.zed/tasks.json` / `.gram/tasks.json`).
-Zed's debugger has *Debug Standalone* configurations in `.zed/debug.json`.
-In Gram, use the *debug Standalone in terminal* task.
+**Gram / Zed**: open the folder. These editors read the same `.vscode/tasks.json`
+and `.vscode/launch.json`, and clangd finds the compile database by itself. Build
+with `task: spawn` → *xmake: build*, and debug with `debugger: start`.
 
 **Xcode**: run `xmake xcode` and open `build/xcode/simplemeter3.xcodeproj`.
 Cmd-B builds through xmake (the Debug/Release configurations map to xmake modes),
@@ -86,7 +85,7 @@ That means `DBG(...)` prints, `jassert` is active, and everything is built with
 `-O0 -g`. Release builds remove both.
 
 - **`DBG()` output** goes to stderr, which appears in the debugger console of VS Code,
-  Zed and Xcode. Without a debugger, start the app or DAW from a terminal to see it,
+  Gram/Zed and Xcode. Without a debugger, start the app or DAW from a terminal to see it,
   e.g. `/Applications/REAPER.app/Contents/MacOS/REAPER`. Apps launched from the Dock
   send it nowhere.
 - **Breakpoints** work in your sources, headers and JUCE's own code. A failing
@@ -97,13 +96,16 @@ That means `DBG(...)` prints, `jassert` is active, and everything is built with
 
 | Editor | Standalone | Plugin in a DAW |
 | --- | --- | --- |
-| VS Code | Run & Debug → *Debug Standalone* | *Debug VST3 in host* (asks for the host path), or *Attach to running host* |
-| Zed | `debugger: start` → *Debug Standalone (macOS)* | *Debug VST3 in REAPER*: edit the path in `.zed/debug.json` for another host |
+| VS Code | Run & Debug (F5) → *Debug Standalone* | *Debug VST3 in REAPER*, or *Attach to running host* |
+| Gram / Zed | `debugger: start` → *Debug Standalone* | *Debug VST3 in REAPER* |
 | Xcode | Cmd-R | Product › Scheme › Edit Scheme › Run › Executable → pick your DAW |
 | Terminal | `xmake run -d simplemeter3_Standalone` | `lldb /Applications/REAPER.app/Contents/MacOS/REAPER` |
 
 Debugging a plugin works best when the DAW itself is started by the debugger, so
-`DBG()` output shows up too. Attaching to a running DAW gives you breakpoints only.
+`DBG()` output shows up too. *Debug VST3 in REAPER* quits a running REAPER first
+(REAPER only runs one instance). For another REAPER install or another
+DAW, change `program` in `.vscode/launch.json` and the app path in the
+*xmake: build (quit REAPER first)* task. Attaching to a running DAW gives you breakpoints only.
 DAWs built with Apple's hardened runtime (Logic Pro, Ableton Live, …) don't allow
 debuggers at all. Use REAPER, Bitwig, or JUCE's own AudioPluginHost
 (`/Applications/JUCE/extras/AudioPluginHost`, build it once with Projucer or CMake).
