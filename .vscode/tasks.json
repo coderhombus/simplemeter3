@@ -1,0 +1,42 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "xmake: build",
+            "type": "shell",
+            "command": "xmake build -y",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "xmake: switch to debug",
+            "type": "shell",
+            "command": "xmake f -m debug -y",
+            "problemMatcher": []
+        },
+        {
+            "label": "xmake: switch to release",
+            "type": "shell",
+            "command": "xmake f -m release -y",
+            "problemMatcher": []
+        },
+        {
+            "label": "xmake: run Standalone",
+            "type": "shell",
+            "command": "xmake build -y && xmake run simplemeter3_Standalone",
+            "problemMatcher": []
+        },
+        {
+            "label": "xmake: clean",
+            "type": "shell",
+            "command": "xmake clean",
+            "problemMatcher": []
+        },
+        {
+            "label": "xmake: generate Xcode project",
+            "type": "shell",
+            "command": "xmake xcode",
+            "problemMatcher": []
+        }
+    ]
+}

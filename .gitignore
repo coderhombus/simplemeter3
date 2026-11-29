@@ -1,6 +1,11 @@
-# JUCE
+# xmake (build output, generated JuceLibraryCode, compile_commands.json, Xcode project)
+/build
+/.xmake
+
+# Old Projucer output, in case it is still lying around
 /Builds
 /JuceLibraryCode
+
 *.trace
 .DS_Store
 

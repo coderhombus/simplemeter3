@@ -1,0 +1,36 @@
+{
+    // Debugging uses the CodeLLDB extension (vadimcn.vscode-lldb).
+    // These expect a debug build (the default; `xmake f -m debug`).
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug Standalone",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "xmake: build",
+            "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3",
+            "osx": {
+                "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3.app/Contents/MacOS/simplemeter3"
+            },
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            // Builds the plugin, then starts your DAW / plugin host under the debugger.
+            // Configure once with `xmake f -m debug --copy_plugins=y` so the host loads the fresh build.
+            "name": "Debug VST3 in host",
+            "type": "lldb",
+            "request": "launch",
+            "preLaunchTask": "xmake: build",
+            "program": "${input:pluginHost}",
+            "cwd": "${workspaceFolder}"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "pluginHost",
+            "type": "promptString",
+            "description": "Path to the plugin host executable",
+            "default": "/Applications/REAPER.app/Contents/MacOS/REAPER"
+        }
+    ]
+}

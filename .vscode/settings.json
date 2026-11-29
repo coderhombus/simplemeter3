@@ -1,0 +1,16 @@
+{
+    // Code intelligence comes from clangd + build/compile_commands.json,
+    // which xmake refreshes on every build.
+    "clangd.arguments": [
+        "--compile-commands-dir=${workspaceFolder}/build",
+        "--header-insertion=never"
+    ],
+    "C_Cpp.intelliSenseEngine": "disabled",
+
+    // xmake extension: write compile_commands.json to the same place.
+    "xmake.compileCommandsDirectory": "build",
+
+    "files.exclude": {
+        "**/.xmake": true
+    }
+}

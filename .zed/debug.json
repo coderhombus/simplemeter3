@@ -1,0 +1,20 @@
+// Debug configurations (debugger: start), using the CodeLLDB adapter.
+// These expect a debug build (the default; `xmake f -m debug`).
+[
+    {
+        "label": "Debug Standalone (macOS)",
+        "adapter": "CodeLLDB",
+        "request": "launch",
+        "program": "$ZED_WORKTREE_ROOT/build/artefacts/debug/Standalone/simplemeter3.app/Contents/MacOS/simplemeter3",
+        "cwd": "$ZED_WORKTREE_ROOT",
+        "build": { "command": "xmake", "args": ["build", "-y"] }
+    },
+    {
+        "label": "Debug Standalone (Linux)",
+        "adapter": "CodeLLDB",
+        "request": "launch",
+        "program": "$ZED_WORKTREE_ROOT/build/artefacts/debug/Standalone/simplemeter3",
+        "cwd": "$ZED_WORKTREE_ROOT",
+        "build": { "command": "xmake", "args": ["build", "-y"] }
+    }
+]
