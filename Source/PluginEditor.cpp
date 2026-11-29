@@ -34,6 +34,8 @@ Simplemeter3AudioProcessorEditor::~Simplemeter3AudioProcessorEditor()
 
 //==============================================================================
 void Simplemeter3AudioProcessorEditor::newOpenGLContextCreated() {
+
+
     IMGUI_CHECKVERSION();
     // NOTE:
     // since JUCE 7.0.3, multiple opengl contexts (even from
@@ -53,13 +55,13 @@ void Simplemeter3AudioProcessorEditor::newOpenGLContextCreated() {
 
     implot_ctx = ImPlot::CreateContext();
     ImPlot::SetCurrentContext(implot_ctx);
-    
+
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    
+
     // Load Font
-    
+
     float scale = getDesktopScaleFactor();
 
     ImFontConfig fontConfig;
@@ -77,7 +79,7 @@ void Simplemeter3AudioProcessorEditor::newOpenGLContextCreated() {
 
     // make it default
     io.FontDefault = mainFont;
-    
+
     // ---- CREATE JUCE/Platform BACKEND ON THE MESSAGE THREAD ----
     // The backend's constructor registers mouse/key listeners and requires the Message Thread.
     juce::MessageManager::callSync([this]()
@@ -86,7 +88,7 @@ void Simplemeter3AudioProcessorEditor::newOpenGLContextCreated() {
         imguiBackend = std::make_unique<ImGui_Juce_Backend>(*this, glctx, *imgui_ctx, 1.0f, true);
     });
     ImGui_ImplOpenGL3_Init(juce::OpenGLHelpers::getGLSLVersionString().toRawUTF8());
-    
+
     // Default theme AFTER backend initialization
     ImGui::StyleColorsDark();
     // Safe: restore dock layout after theme + backend
@@ -101,7 +103,7 @@ void Simplemeter3AudioProcessorEditor::renderOpenGL() {
     ImGui::SetCurrentContext(imgui_ctx);
     ImPlot::SetCurrentContext(implot_ctx);
 
-    
+
     // call the backend instance NewFrame (class method) — NOT a global function
     if (imguiBackend)
         imguiBackend->NewFrame();
@@ -119,7 +121,7 @@ void Simplemeter3AudioProcessorEditor::renderOpenGL() {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
     ImGuiIO &io = ImGui::GetIO();
-   
+
     if (io.WantSaveIniSettings) {
         saveLayout();
         io.WantSaveIniSettings = false;
@@ -140,14 +142,14 @@ void Simplemeter3AudioProcessorEditor::openGLContextClosing()
 
         // Release JUCE backend wrapper
         imguiBackend.reset();
-        
+
         ImGui::SetCurrentContext(nullptr);
         ImPlot::SetCurrentContext(nullptr);
 
         // Destroy the ImGui context (only once!)
         ImGui::DestroyContext(imgui_ctx);
         ImPlot::DestroyContext(implot_ctx);
-        
+
         imgui_ctx = nullptr;
         implot_ctx = nullptr;
     }
@@ -162,13 +164,13 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
     // Toggles tab bar
     static bool showTabBar = true;
     if (showTabBar) { dockFlags += ImGuiDockNodeFlags_AutoHideTabBar ; } else { dockFlags += ImGuiDockNodeFlags_NoTabBar ;}
-    
+
     // --- Main Dock ---
     ImGuiID dock = ImGui::DockSpaceOverViewport(0, nullptr, dockFlags );
     ImGui::SetNextWindowDockID(dock, ImGuiCond_FirstUseEver);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(364, 364));
-    
-    
+
+
     if (!ImGui::Begin("Default · Main", nullptr, windowFlags ))
     {
         ImGui::End();
@@ -177,8 +179,8 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
     }
 
     // --- Menu Bar ---
-    
-    
+
+
     if (ImGui::BeginMenuBar())
     {
         if (ImGui::BeginMenu("Settings"))
@@ -189,24 +191,24 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                 showTabBar = !showTabBar;
                 // TODO
             }
-            
+
             static bool keyboardInput = getWantsKeyboardFocus();
             if (keyboardInput) {setWantsKeyboardFocus(true) ;} else {setWantsKeyboardFocus(false) ;}
             if (ImGui::MenuItem("Allow Keyboard Input", nullptr, keyboardInput))
             {
                 keyboardInput = !keyboardInput;
             }
-            
+
             static bool meterSettingsOpen = false;
 
-            
+
             if (ImGui::Button("-> Meters", {-1, 0}))
                 meterSettingsOpen = true;
-            
+
             // Open popup when needed
             if (meterSettingsOpen)
                 ImGui::OpenPopup("Meter Settings");
-            
+
             if (ImGui::BeginPopupModal("Meter Settings", &meterSettingsOpen))
             {
                 // Combo: Meter Type and Scale
@@ -216,17 +218,17 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
 
                     static int scaleIndex = 0;
                     static const char* scaleTypes[] = { "db (linear)", "db (non-linear)" };
-                    
+
                     // Combo: Meter Type
                     ImGui::Combo("Meter Type", &meterTypeIndex, meterTypes, IM_ARRAYSIZE(meterTypes));
-                
+
                     // Combo: Scale
                     ImGui::Combo("Scale", &scaleIndex, scaleTypes, IM_ARRAYSIZE(scaleTypes));
-                    
+
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Sets the meter scale");
                 }
-                
+
                 // CheckBox: Enable Meter Ticks
                 {
                     bool ticksEnabled = audioProcessor.IOMeters[0]->getTicksEnabled();
@@ -239,7 +241,7 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                         if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Enables meter values");
                 }
-                
+
                 // Slider: RMS Window
                 {
                     float rmsMS = audioProcessor.IOMeters[0]->getRMSWindowSize();
@@ -253,7 +255,7 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Sets RMS integration time in milliseconds");
                 }
-                
+
                 // Slider: Skew Factor
                 {
                     float skew = audioProcessor.IOMeters[0]->getSkewFactor();
@@ -266,7 +268,7 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Sets meter non-linearity");
                 }
-                
+
                 // Slider: Meter Min
                 {
                     float meterMin = audioProcessor.IOMeters[0]->getMeterMin();
@@ -279,7 +281,7 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Sets meter mininum dB");
                 }
-                
+
                 // Slider: Meter Max
                 {
                     float meterMax = audioProcessor.IOMeters[0]->getMeterMax();
@@ -292,7 +294,7 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Sets meter maxinum dB");
                 }
-                
+
                 // Slider: Tick Step
                 {
                     int tickStep = audioProcessor.IOMeters[0]->getTickStep();
@@ -305,13 +307,13 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Sets meter tick interval in dB");
                 }
-                
+
                 ImGui::EndPopup();
             }
-            
+
             ImGui::EndMenu();
         }
-        
+
         if (ImGui::BeginMenu("Help"))
         {
             if (ImGui::TreeNodeEx("Mouse Modifiers", ImGuiTreeNodeFlags_SpanFullWidth))
@@ -323,55 +325,55 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
                     ImGui::Text("Shift + Click");
                     ImGui::TableSetColumnIndex(1);
                     ImGui::Text("Reset Value");
-                    
+
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     ImGui::Text("Cmd + Click");
                     ImGui::TableSetColumnIndex(1);
                     ImGui::Text("Input Value");
-                    
+
 //                    ImGui::TableNextRow();
 //                    ImGui::TableSetColumnIndex(0);
 //                    ImGui::Text("Shift + Drag");
 //                    ImGui::TableSetColumnIndex(1);
 //                    ImGui::Text("Integers Only");
-                    
+
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     ImGui::Text("Alt + Drag");
                     ImGui::TableSetColumnIndex(1);
                     ImGui::Text("Fine Control");
-                    
+
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     ImGui::Text("Shift + Drag");
                     ImGui::TableSetColumnIndex(1);
                     ImGui::Text("Coarse Control");
-                    
+
                     ImGui::EndTable();
                 }
-                
+
                 ImGui::TreePop();
             }
-            
+
             ImGui::EndMenu();
         }
-        
+
         ImGui::EndMenuBar();
     }
-    
+
     // --- Plugin GUI ---
-    
+
     // Get main window available region
     ImVec2 totalAvail = ImGui::GetContentRegionAvail();
     ImVec2 fp = ImGui::GetStyle().FramePadding;
 
     float meterWidth = 120.0f;
     float rackBottomHeight = 120.0f;
-    
+
     float remainingHeight = totalAvail.y - (rackBottomHeight + fp.y );
     float remainingWidth  = totalAvail.x - (meterWidth * 2) -(4 * fp.x);
-    
+
     // --- Child Window 1 ---
 
     if (ImGui::BeginChild("Child Window Left", ImVec2(meterWidth, remainingHeight), true, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar))
@@ -383,15 +385,15 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
     ImGui::SameLine();
 
     // --- Child Window 2 ---
-    
+
     if (ImGui::BeginChild("Child Window Centre", ImVec2(remainingWidth, remainingHeight), true, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar))
     {
 //        float gain = audioProcessor.gain.load(std::memory_order_relaxed);
 //        if (ImGui::SliderFloat("gain", &gain, 0, 1, "%.3f", sliderFlags | ImGuiSliderFlags_Logarithmic))
 //            audioProcessor.gain.store(gain, std::memory_order_relaxed);
-        
+
         ImGui::EndChild();
-        
+
     }
 
     ImGui::SameLine();
@@ -411,7 +413,7 @@ void Simplemeter3AudioProcessorEditor::drawImGui()
 
     ImGui::End();
     ImGui::PopStyleVar();
-    
+
 }
 
 void Simplemeter3AudioProcessorEditor::saveLayout()
