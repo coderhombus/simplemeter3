@@ -1,5 +1,7 @@
 {
     // Debug configurations for VS Code (CodeLLDB extension) and Gram/Zed, which read this file too.
+    // - Each session first runs .vscode/prelaunch.sh (build, and for a host: quit it first).
+    //   It runs from initCommands because Gram/Zed ignore preLaunchTask.
     // - These expect a debug build (the default; `xmake f -m debug`).
     // - DBG() output and JUCE assertion messages appear in the debug console.
     // - A failing jassert stops in the debugger like a breakpoint.
@@ -13,13 +15,15 @@
             "name": "Debug Standalone",
             "type": "lldb",
             "request": "launch",
-            "preLaunchTask": "xmake: build",
             "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3.app/Contents/MacOS/simplemeter3",
             "linux": {
                 "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3"
             },
             "cwd": "${workspaceFolder}",
-            "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
+            "initCommands": [
+                "platform shell -t 3600 -- \"${workspaceFolder}/.vscode/prelaunch.sh\"",
+                "command source ${workspaceFolder}/xmake/juce.lldbinit"
+            ],
             "env": { "OS_ACTIVITY_MODE": "disable" },
             "terminal": "console"
         },
@@ -28,16 +32,18 @@
             // which also copies the VST3 into your plug-in folder, then starts REAPER
             // under the debugger. Load the plugin in REAPER: breakpoints hit and DBG()
             // prints here.
-            // To use another host, change "program" here and the app path in the
-            // "xmake: build (quit REAPER first)" task in tasks.json. Hosts with Apple's
-            // hardened runtime (Logic, Live, ...) refuse debuggers.
+            // To use another host, change both the app path in initCommands and
+            // "program". Hosts with Apple's hardened runtime (Logic, Live, ...) refuse
+            // debuggers.
             "name": "Debug VST3 in REAPER",
             "type": "lldb",
             "request": "launch",
-            "preLaunchTask": "xmake: build (quit REAPER first)",
             "program": "/Applications/REAPER_plain/REAPER_plain.app/Contents/MacOS/REAPER",
             "cwd": "${workspaceFolder}",
-            "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
+            "initCommands": [
+                "platform shell -t 3600 -- \"${workspaceFolder}/.vscode/prelaunch.sh\" /Applications/REAPER_plain/REAPER_plain.app",
+                "command source ${workspaceFolder}/xmake/juce.lldbinit"
+            ],
             "env": { "OS_ACTIVITY_MODE": "disable" },
             "terminal": "console"
         },

@@ -106,10 +106,12 @@ That means `DBG(...)` prints, `jassert` is active, and everything is built with
 | Terminal | `xmake run -d simplemeter3_Standalone` | `lldb /Applications/REAPER.app/Contents/MacOS/REAPER` |
 
 Debugging a plugin works best when the DAW itself is started by the debugger, so
-`DBG()` output shows up too. *Debug VST3 in REAPER* quits a running REAPER first
-(REAPER only runs one instance). For another REAPER install or another
-DAW, change `program` in `.vscode/launch.json` and the app path in the
-*xmake: build (quit REAPER first)* task. Attaching to a running DAW gives you breakpoints only.
+`DBG()` output shows up too. Every debug session first runs `.vscode/prelaunch.sh`,
+which builds and, for *Debug VST3 in REAPER*, quits a running REAPER first (REAPER
+only runs one instance). It is called from the configurations' `initCommands`
+rather than `preLaunchTask`, because Gram and Zed ignore `preLaunchTask`. For
+another REAPER install or another DAW, change both the app path in `initCommands`
+and `program` in `.vscode/launch.json`. Attaching to a running DAW gives you breakpoints only.
 DAWs built with Apple's hardened runtime (Logic Pro, Ableton Live, …) don't allow
 debuggers at all. Use REAPER, Bitwig, or JUCE's own AudioPluginHost
 (`/Applications/JUCE/extras/AudioPluginHost`, build it once with Projucer or CMake).
