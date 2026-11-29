@@ -1,6 +1,9 @@
 {
     // Debugging uses the CodeLLDB extension (vadimcn.vscode-lldb).
-    // These expect a debug build (the default; `xmake f -m debug`).
+    // - These expect a debug build (the default; `xmake f -m debug`).
+    // - DBG() output and JUCE assertion messages appear in the DEBUG CONSOLE.
+    // - A failing jassert stops in the debugger like a breakpoint.
+    // - xmake/juce.lldbinit makes juce::String, Identifier, File, Array, ... readable.
     "version": "0.2.0",
     "configurations": [
         {
@@ -12,17 +15,33 @@
             "osx": {
                 "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3.app/Contents/MacOS/simplemeter3"
             },
-            "cwd": "${workspaceFolder}"
+            "cwd": "${workspaceFolder}",
+            "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
+            "terminal": "console"
         },
         {
-            // Builds the plugin, then starts your DAW / plugin host under the debugger.
-            // Configure once with `xmake f -m debug --copy_plugins=y` so the host loads the fresh build.
+            // Builds (which also copies the VST3 into your plug-in folder), then starts
+            // your DAW / plugin host under the debugger. Load the plugin in the host;
+            // breakpoints in your code will hit and DBG() prints here.
+            // Note: hosts with Apple's hardened runtime (Logic, Live, ...) refuse debuggers;
+            // REAPER, Bitwig and JUCE's AudioPluginHost work.
             "name": "Debug VST3 in host",
             "type": "lldb",
             "request": "launch",
             "preLaunchTask": "xmake: build",
             "program": "${input:pluginHost}",
-            "cwd": "${workspaceFolder}"
+            "cwd": "${workspaceFolder}",
+            "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
+            "terminal": "console"
+        },
+        {
+            // Attach to a host that is already running (pick it from the list).
+            // Breakpoints work; DBG() output goes to the host's own stderr, not here.
+            "name": "Attach to running host",
+            "type": "lldb",
+            "request": "attach",
+            "pid": "${command:pickMyProcess}",
+            "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"]
         }
     ],
     "inputs": [

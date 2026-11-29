@@ -7,6 +7,9 @@
     (Cmd-R) launches the Standalone app under the Xcode debugger. To debug the
     plugin in a DAW instead, edit the scheme and pick the DAW as the executable.
 
+    DBG() output appears in Xcode's console, and the scheme loads
+    xmake/juce.lldbinit so JUCE types display readably in the debugger.
+
     Source files are shown in the navigator for editing. Xcode does not index
     external-build targets, so code completion is limited; use VS Code / Zed / Gram
     (clangd) when you need full code intelligence.
@@ -153,7 +156,7 @@ local function _pbxproj(name, projectdir, buildscript)
     return table.concat(lines, "\n"), ids.target
 end
 
-local function _scheme(name, targetid, runnable)
+local function _scheme(name, targetid, runnable, lldbinit)
     local buildable = string.format(
         '<BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "%s" BuildableName = "%s" BlueprintName = "%s" ReferencedContainer = "container:%s.xcodeproj"></BuildableReference>',
         targetid, name, name, name)
@@ -170,7 +173,7 @@ local function _scheme(name, targetid, runnable)
         '         </BuildActionEntry>',
         '      </BuildActionEntries>',
         '   </BuildAction>',
-        '   <LaunchAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" debugServiceExtension = "internal" allowLocationSimulation = "YES">',
+        '   <LaunchAction buildConfiguration = "Debug" customLLDBInitFile = "' .. lldbinit .. '" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" debugServiceExtension = "internal" allowLocationSimulation = "YES">',
         run .. '   </LaunchAction>',
         '   <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" savedToolIdentifier = "" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES">',
         run .. '   </ProfileAction>',
@@ -201,7 +204,8 @@ function generate()
     end
     local schemedir = path.join(xcodeproj, "xcshareddata", "xcschemes")
     os.mkdir(schemedir)
-    io.writefile(path.join(schemedir, info.name .. ".xcscheme"), _scheme(info.name, targetid, runnable))
+    io.writefile(path.join(schemedir, info.name .. ".xcscheme"), _scheme(info.name, targetid, runnable,
+        path.join(projectdir, "xmake", "juce.lldbinit")))
 
     cprint("${bright green}generated${clear} %s", path.relative(xcodeproj, projectdir))
     cprint("open it with: open %s", path.relative(xcodeproj, projectdir))

@@ -24,6 +24,7 @@
       * keeps build/compile_commands.json up to date for clangd
         (VS Code, Zed, Gram, and other editors)
       * adds `xmake xcode` to generate an Xcode project that builds with xmake
+      * xmake/juce.lldbinit: debugger display formatters for JUCE types
 ]]
 
 add_moduledirs(path.join(os.scriptdir(), "modules"))
@@ -40,11 +41,11 @@ option("juce_dir")
 option_end()
 
 option("copy_plugins")
-    set_default(false)
     set_showmenu(true)
     set_category("JUCE")
     set_description("Copy plugins to the user plug-in folder after building",
-                    "(~/Library/Audio/Plug-Ins on macOS, ~/.vst3 on Linux).")
+                    "(~/Library/Audio/Plug-Ins on macOS, ~/.vst3 on Linux).",
+                    "Overrides copy_plugins in xmake.lua.")
 option_end()
 
 option("universal")
@@ -96,6 +97,7 @@ local function _with_defaults(cfg)
     default("vst3_categories", cfg.is_synth and "Instrument" or "Fx")
     default("au_main_type", cfg.is_synth and "aumu" or (cfg.is_midi_effect and "aumi" or "aufx"))
     default("au_export_prefix", cfg.name:gsub("[^%w_]", "") .. "AU")
+    default("copy_plugins", false)
     default("using_juce_namespace", false)
     default("cxx_standard", "c++17")
     default("macos_min", "12.0")
@@ -125,6 +127,9 @@ function juce_plugin(cfg)
     -- macOS deployment target. xmake's Xcode toolchain turns this into its
     -- `-target <arch>-apple-macosX` flag; other toolchains ignore it.
     set_config("target_minver", cfg.macos_min)
+
+    -- Project default for the copy step; `xmake f --copy_plugins=y/n` overrides it.
+    set_config("copy_plugins", cfg.copy_plugins)
 
     -- Your code, the JUCE modules and BinaryData, compiled once for all formats.
     target(shared)

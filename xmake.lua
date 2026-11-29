@@ -42,6 +42,11 @@ juce_plugin({
     -- Formats to build: "VST3", "AU" (macOS), "Standalone".
     formats = {"VST3", "Standalone"},
 
+    -- Copy plugins to ~/Library/Audio/Plug-Ins (macOS) or ~/.vst3 (Linux) after
+    -- every build, like Projucer's Xcode exporter did, so DAWs load the fresh build.
+    -- Override once with `xmake f --copy_plugins=n`.
+    copy_plugins = true,
+
     -- JUCE modules (dependencies are added automatically).
     modules = {
         "juce_audio_basics",

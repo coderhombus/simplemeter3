@@ -44,15 +44,20 @@ build/artefacts/debug/VST3/simplemeter3.vst3
 build/artefacts/debug/Standalone/simplemeter3.app   (macOS; a plain executable on Linux)
 ```
 
+After linking, the VST3 is also copied to `~/Library/Audio/Plug-Ins/VST3`
+(macOS) or `~/.vst3` (Linux), as Projucer's Xcode exporter did. That way your DAW
+always loads the latest build. Set `copy_plugins = false` in `xmake.lua` to turn
+it off.
+
 Useful options (`xmake f --help` lists them all):
 
 ```sh
-xmake f --copy_plugins=y   # also copy plugins to ~/Library/Audio/Plug-Ins (macOS) / ~/.vst3 (Linux)
+xmake f --copy_plugins=n   # skip the copy step (overrides xmake.lua)
 xmake f --universal=y      # macOS: arm64 + x86_64 universal binaries
 ```
 
-`xmake f` options are reset whenever you change mode with `xmake f -m …`, so pass
-them again together with the mode (`xmake f -m release --copy_plugins=y`).
+`xmake f` options are reset whenever you run `xmake f` again (e.g. to change
+mode), so pass them together with the mode (`xmake f -m release --universal=y`).
 
 ## Editors
 
@@ -60,8 +65,8 @@ Every build writes `build/compile_commands.json`, so clangd-based editors
 get full code completion and navigation once you've built once.
 
 **VS Code**: open the folder and install the recommended extensions (clangd,
-CodeLLDB, xmake). `Cmd/Ctrl+Shift+B` builds, and the Run & Debug panel has
-*Debug Standalone* and *Debug VST3 in host* (it asks for your DAW's path).
+CodeLLDB, xmake). `Cmd/Ctrl+Shift+B` builds, and the Run & Debug panel has the
+debug configurations described under *Debugging*.
 
 **Zed / Gram**: open the folder. clangd picks up the compile database by itself.
 Build and run with `task: spawn` (tasks in `.zed/tasks.json` / `.gram/tasks.json`).
@@ -70,16 +75,45 @@ In Gram, use the *debug Standalone in terminal* task.
 
 **Xcode**: run `xmake xcode` and open `build/xcode/simplemeter3.xcodeproj`.
 Cmd-B builds through xmake (the Debug/Release configurations map to xmake modes),
-and Cmd-R runs the Standalone app under the Xcode debugger. To debug in a DAW,
-change the scheme's executable (Product › Scheme › Edit Scheme › Run). Re-run `xmake xcode`
-if you move the project. Xcode doesn't index external-build projects, so
+and Cmd-R runs the Standalone app under the Xcode debugger (see *Debugging* below).
+Re-run `xmake xcode` if you move the project. Xcode doesn't index external-build projects, so
 code completion there is limited; the editors above do have it.
+
+## Debugging
+
+Debug builds (the default mode) define `DEBUG`/`_DEBUG`, so `JUCE_DEBUG` is on.
+That means `DBG(...)` prints, `jassert` is active, and everything is built with
+`-O0 -g`. Release builds remove both.
+
+- **`DBG()` output** goes to stderr, which appears in the debugger console of VS Code,
+  Zed and Xcode. Without a debugger, start the app or DAW from a terminal to see it,
+  e.g. `/Applications/REAPER.app/Contents/MacOS/REAPER`. Apps launched from the Dock
+  send it nowhere.
+- **Breakpoints** work in your sources, headers and JUCE's own code. A failing
+  `jassert` stops in the debugger at the assertion, like a breakpoint.
+- **JUCE types**: `xmake/juce.lldbinit` makes `juce::String`, `Identifier`, `File`,
+  `Array`/`OwnedArray` (size), `Atomic` and `CachedValue` show readable values. All three
+  editors load it. In plain lldb: `command source xmake/juce.lldbinit`.
+
+| Editor | Standalone | Plugin in a DAW |
+| --- | --- | --- |
+| VS Code | Run & Debug → *Debug Standalone* | *Debug VST3 in host* (asks for the host path), or *Attach to running host* |
+| Zed | `debugger: start` → *Debug Standalone (macOS)* | *Debug VST3 in REAPER*: edit the path in `.zed/debug.json` for another host |
+| Xcode | Cmd-R | Product › Scheme › Edit Scheme › Run › Executable → pick your DAW |
+| Terminal | `xmake run -d simplemeter3_Standalone` | `lldb /Applications/REAPER.app/Contents/MacOS/REAPER` |
+
+Debugging a plugin works best when the DAW itself is started by the debugger, so
+`DBG()` output shows up too. Attaching to a running DAW gives you breakpoints only.
+DAWs built with Apple's hardened runtime (Logic Pro, Ableton Live, …) don't allow
+debuggers at all. Use REAPER, Bitwig, or JUCE's own AudioPluginHost
+(`/Applications/JUCE/extras/AudioPluginHost`, build it once with Projucer or CMake).
 
 ## How the build is organised
 
 ```
 xmake.lua                   project settings: name, codes, formats, modules, sources
 xmake/juce.lua              reusable JUCE support (options, juce_plugin(), `xmake xcode`)
+xmake/juce.lldbinit         debugger formatters for JUCE types
 xmake/modules/juce/         helper scripts used by juce.lua
     modules.lua             reads JUCE module headers, resolves dependencies
     codegen.lua             generates JuceHeader.h and BinaryData.h/.cpp
