@@ -122,6 +122,10 @@ function juce_plugin(cfg)
     -- (Project-wide rule: it must be added from the root xmake.lua's scope, hence here.)
     add_rules("plugin.compile_commands.autoupdate", {outputdir = "build", lsp = "clangd"})
 
+    -- macOS deployment target. xmake's Xcode toolchain turns this into its
+    -- `-target <arch>-apple-macosX` flag; other toolchains ignore it.
+    set_config("target_minver", cfg.macos_min)
+
     -- Your code, the JUCE modules and BinaryData, compiled once for all formats.
     target(shared)
         set_kind("static")

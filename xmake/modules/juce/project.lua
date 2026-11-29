@@ -104,13 +104,13 @@ local function _common_flags(target, cfg)
         target:add("cxxflags", "-fvisibility-inlines-hidden", {public = true})
     end
     if target:is_plat("macosx") then
-        local minver = "-mmacosx-version-min=" .. cfg.macos_min
-        local archs = {}
+        -- JUCE's Objective-C++ uses manual reference counting; xmake enables ARC by default.
+        target:add("mxflags", "-fno-objc-arc", {public = true, force = true})
+        -- (The deployment target is passed to xmake as target_minver, see juce.lua.)
         if get_config("universal") then
-            archs = {"-arch", "arm64", "-arch", "x86_64"}
-        end
-        for _, kind in ipairs({"cxflags", "mxflags", "ldflags", "shflags"}) do
-            target:add(kind, minver, archs, {public = true, force = true})
+            for _, kind in ipairs({"cxflags", "mxflags", "ldflags", "shflags"}) do
+                target:add(kind, "-arch", "arm64", "-arch", "x86_64", {public = true, force = true})
+            end
         end
     end
 end
