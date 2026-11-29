@@ -21,6 +21,7 @@ constexpr ImVec4 kMediumGrey { 0.471875f, 0.471875f, 0.471875f, 1.0f };
 constexpr ImVec4 kLightGrey  { 0.671875f, 0.671875f, 0.671875f, 1.0f };
 constexpr ImVec4 kRed        { 1.0f, 0.265625f, 0.37890625f, 1.0f };     // 255 68 97
 constexpr ImVec4 kYellow     { 0.9411764706f, 0.80078125f, 0.0f, 1.0f }; // 240 205 0
+constexpr ImVec4 kScaleGrey  { 0.52f, 0.52f, 0.52f, 1.0f };  // dB values: dimmer than the LUFS readouts (kLightGrey)
 constexpr ImVec4 kLoudnessBlue { 0.42f, 0.58f, 0.78f, 1.0f };
 constexpr float kDarkenAlpha = 0.6f;
 
@@ -107,13 +108,15 @@ void MeterView::updateScale (const sm3::state::MeterSettings& settings, float sc
     // Whole pixels: avoid relaying out every frame for sub-pixel changes.
     scaleHeightPx = std::round (scaleHeightPx);
     if (settings.range == cachedRange && settings.tickStepDb == cachedTickStep
-        && scaleHeightPx == cachedHeightPx && labelHeightPx == cachedLabelHeightPx)
+        && scaleHeightPx == cachedHeightPx && labelHeightPx == cachedLabelHeightPx
+        && settings.scaleTextPercent == cachedTextScale)
         return;
 
     cachedRange = settings.range;
     cachedTickStep = settings.tickStepDb;
     cachedHeightPx = scaleHeightPx;
     cachedLabelHeightPx = labelHeightPx;
+    cachedTextScale = settings.scaleTextPercent;
 
     const auto ticks = layoutTicks (cachedRange, cachedTickStep, scaleHeightPx, labelHeightPx);
     tickPositions.clear();
@@ -146,7 +149,7 @@ void MeterView::drawHoldLine (double x, float normalisedY, unsigned int colour) 
     ImPlot::GetPlotDrawList()->AddLine (a, b, colour, 2.0f);
 }
 
-void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const sm3::state::MeterSettings& settings, float deltaSeconds)
+MeterView::Action MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const sm3::state::MeterSettings& settings, float deltaSeconds)
 {
     const int numChannels = std::clamp (meter.getNumChannels(), 0, kMaxChannels);
     const bool truePeak = meter.isTruePeakActive();
@@ -173,6 +176,12 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
     updateAxisLabels (numChannels, loudnessSlot, loudnessLabel);
 
     // Scale height (plot minus the label row) and label size, for the tick layout.
+    // Axis text (dB values, channel labels) uses its own size: Meter Settings > Scale > Value size.
+    const float textScale = settings.scaleTextPercent / 100.0f;
+    // Note: Style.FontSizeBase follows PushFont() in ImGui 1.92, so take the base size first.
+    const float baseFontSize = ImGui::GetStyle().FontSizeBase;
+    ImGui::PushFont (nullptr, baseFontSize * textScale);
+    frame.axisTextSize = ImGui::GetFontSize();
     const ImVec2 plotSize = ImGui::GetContentRegionAvail();
     const float labelHeight = ImGui::GetTextLineHeight();
     const float slotWidthEstimate = (plotSize.x - 30.0f) / static_cast<float> (std::max (1, slots));
@@ -262,6 +271,7 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
     // --- Plot --------------------------------------------------------------------------------
     ImPlot::PushStyleVar (ImPlotStyleVar_PlotPadding, ImVec2 (0, 0));
     ImPlot::PushStyleVar (ImPlotStyleVar_PlotBorderSize, 0.0f);
+    ImPlot::PushStyleColor (ImPlotCol_AxisText, kScaleGrey);
 
     frame.perChannelReadouts = false;
     if (ImPlot::BeginPlot (plotId.c_str(), plotSize, ImPlotFlags_CanvasOnly | ImPlotFlags_NoFrame))
@@ -308,7 +318,8 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
             drawHoldLine (loudnessSlot, dbToNormalised (frame.loudnessHoldDb, range), ImGui::GetColorU32 (kLoudnessBlue));
         ImPlot::PopPlotClipRect();
 
-        ImGui::PushFont (nullptr, ImGui::GetStyle().FontSizeBase * kTextScale);
+        ImGui::PushFont (nullptr, baseFontSize * kTextScale); // readouts: not affected by the scale's value size
+        frame.readoutTextSize = ImGui::GetFontSize();
 
         const double xCentre = (std::max (1, slots) - 1) * 0.5;
         const double yTop = 1.0 - dbSpanToNormalised (kReadoutTopOffsetDb, range);
@@ -340,10 +351,13 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
         }
 
         ImGui::PopFont();
-        ImPlot::EndPlot();
+        ImPlot::EndPlot(); // axis labels are drawn here, still in the axis text size
     }
+    ImPlot::PopStyleColor();
     ImPlot::PopStyleVar (2);
+    ImGui::PopFont();
 
+    Action action = Action::None;
     // Click anywhere on the meter to reset the holds; right-click for a menu. The meter's child
     // window is the hit area: popups, menus and dialogs on top of it block the hover, so clicks
     // meant for them never reach it. ImPlot makes its canvas the active item on mouse-down,
@@ -352,16 +366,18 @@ void MeterView::draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const 
     {
         ImGui::SetMouseCursor (ImGuiMouseCursor_Hand);
         if (ImGui::IsMouseClicked (ImGuiMouseButton_Left))
-            resetHolds (hold);
+            action = Action::ResetHolds;
         if (ImGui::IsMouseClicked (ImGuiMouseButton_Right))
             ImGui::OpenPopup ("##meterMenu");
     }
     if (ImGui::BeginPopup ("##meterMenu"))
     {
         if (ImGui::MenuItem ("Reset Holds"))
-            resetHolds (hold);
-        if (ImGui::MenuItem ("Reset Loudness", nullptr, false, loudness))
-            meter.requestLoudnessReset();
+            action = Action::ResetHolds;
+        const bool anyLoudness = settings.loudnessInput || settings.loudnessOutput;
+        if (ImGui::MenuItem ("Reset Loudness", nullptr, false, anyLoudness))
+            action = Action::ResetLoudness;
         ImGui::EndPopup();
     }
+    return action;
 }

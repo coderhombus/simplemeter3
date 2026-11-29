@@ -25,10 +25,12 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | 14 | Skew 10 and skew 0.5 with range -90..+30, tick steps 1/3/6/12, small and large editor sizes | Ticks and labels only at multiples of the tick step; labels never overlap (crowded ones are left out, their ticks remain) |
 | 16 | REAPER loudness: render a reference file (EBU 3341 cases from the EBU site) through the track; compare M/S/I/LRA with REAPER's own LUFS meter (JS: Loudness Meter) | Within 0.1 LU (I, M, S), 1 LU (LRA). True peak within 0.2 dB of REAPER's true-peak readout |
 | 17 | Playback: "Reset holds" on, "Reset loudness" off (default); stop/start, loop, seek while playing | Holds reset on each start only (not on loop wraps or seeks); integrated keeps accumulating. With "Reset loudness" on, integrated restarts on each start. Render (offline): resets once at the start |
-| 18 | Right-click a meter: Reset Holds / Reset Loudness; Settings menu: same items | Holds and maxima clear; Reset Loudness clears I, LRA and M/S maxima (bars keep moving) |
+| 18 | Click one meter; right-click a meter: Reset Holds / Reset Loudness; Settings menu: same items; Playback > Reset Loudness Now | Every one of them resets both meters: holds and maxima clear; Reset Loudness clears I, LRA and M/S maxima (bars keep moving) |
 | 19 | Frame rate 30 / 60 / 120 / Display (Meter Settings > Display) | Animation rate changes (120 only on a display of 120 Hz or more); peak readouts still catch single-sample impulses (check 8) at 30 fps |
 | 21 | Loudness bar M / S / I with channel labels on; watch it next to the peak bars | Letter under the bar matches; the M and S bars move as smoothly as the level bars (updated every 10 ms) |
 | 22 | Meter Settings: change settings on two tabs; "Reset to Defaults" on one tab; then "Reset All" | Only the current tab resets; Reset All resets every tab (menu items and window size kept) |
+| 23 | Meter Settings > Scale > Value size 60 % and 160 % | The scale's dB values (and channel labels) change size and the scale's width follows; the readouts keep their size. dB values are dimmer than the LUFS readouts |
+| 24 | Meter Settings: tabs; sliders and button rows | Tabs in alphabetical order; every slider and button row starts at the same horizontal position |
 | 20 | Independent hold times: set peak 0.5 s, loudness Inf | Peak hold falls quickly; loudness hold line stays until clicked |
 | 15 | Retina: compare text edges with a zoomed screenshot; drag the window between a Retina and a non-Retina display | Text crisp at both; UI fills the window; clicks land where drawn |
 

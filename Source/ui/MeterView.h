@@ -27,8 +27,12 @@ class MeterView
 public:
     MeterView (const char* title, bool axisOnRight);
 
+    /** What the user asked for on this meter (click, right-click menu). The editor applies it to
+        both meters, so every way of resetting resets both. */
+    enum class Action { None, ResetHolds, ResetLoudness };
+
     /** deltaSeconds: time since the previous frame (ImGuiIO::DeltaTime). */
-    void draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const sm3::state::MeterSettings& settings,
+    [[nodiscard]] Action draw (sm3::dsp::MeterEngine& meter, MeterHoldState& hold, const sm3::state::MeterSettings& settings,
                float deltaSeconds);
 
     /** Channel names for the labels; call when the processor's layout generation changes. */
@@ -61,6 +65,8 @@ public:
         int numRows = 0;
         bool perChannelReadouts = false;     // shown (enabled and wide enough)
         bool channelLabels = false;          // shown (enabled and they fit)
+        float axisTextSize = 0.0f;           // font size of the dB values / channel labels
+        float readoutTextSize = 0.0f;        // font size of the readouts
     };
 
     const Frame& lastFrame() const noexcept { return frame; }
@@ -79,6 +85,7 @@ private:
     float cachedTickStep = -1.0f;
     float cachedHeightPx = -1.0f;
     float cachedLabelHeightPx = -1.0f;
+    float cachedTextScale = -1.0f;
     std::vector<double> tickPositions;
     std::vector<std::string> tickLabelText;
     std::vector<const char*> tickLabels;

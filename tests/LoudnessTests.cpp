@@ -183,6 +183,7 @@ TEST_CASE ("Loudness: momentary / short-term update every 10 ms and match a slid
         int updates = 0, checked = 0;
         float previousMomentary = LoudnessMeter::kNoValue;
         int changes = 0;
+        float maxOnGrid = LoudnessMeter::kNoValue, maxAnyTick = LoudnessMeter::kNoValue;
         for (int t = 0; t < 500; ++t) // 5 s, level changes every 170 ms
         {
             const float amp = 0.02f + 0.3f * static_cast<float> ((t / 17) % 5);
@@ -209,8 +210,17 @@ TEST_CASE ("Loudness: momentary / short-term update every 10 ms and match a slid
                 ++checked;
             }
             if (m.getResults().momentary != previousMomentary) ++changes;
+            if (energy.size() >= static_cast<std::size_t> (fs * 0.4))
+            {
+                maxAnyTick = std::max (maxAnyTick, m.getResults().momentary);
+                if ((t + 1) % 10 == 0)
+                    maxOnGrid = std::max (maxOnGrid, m.getResults().momentary);
+            }
             previousMomentary = m.getResults().momentary;
         }
+        // The maxima are the largest values on the 100 ms grid, not of every tick.
+        CHECK_NEAR (m.getResults().momentaryMax, maxOnGrid, 0.001);
+        CHECK (maxOnGrid < maxAnyTick);  // the test signal does make the two differ
         CHECK (updates == 500);  // a result every tick
         CHECK (changes > 450);   // and the momentary value actually moves (not only every 100 ms)
         CHECK (checked > 150);

@@ -153,7 +153,7 @@ TEST_CASE ("MeterView: peak source is sample peak or true peak (TP suffix)")
 
     // fs/4 sine at 45 degrees: every sample is at 0.707 of the amplitude, the true peak is the amplitude.
     feed.sine (0.2, 0.5f, kFs / 4.0, kPi / 4.0);
-    ui.frame (1.0f / 60.0f, [&] { view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
+    ui.frame (1.0f / 60.0f, [&] { (void) view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
     const auto& f = view.lastFrame();
     CHECK (! f.truePeak);
     CHECK_NEAR (f.peakDb[0], gainDb (0.5f * std::sqrt (0.5f)), 0.05);
@@ -161,7 +161,7 @@ TEST_CASE ("MeterView: peak source is sample peak or true peak (TP suffix)")
 
     feed.engine.setTruePeakEnabled (true);
     feed.sine (0.2, 0.5f, kFs / 4.0, kPi / 4.0);
-    ui.frame (1.0f / 60.0f, [&] { view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
+    ui.frame (1.0f / 60.0f, [&] { (void) view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
     CHECK (f.truePeak);
     CHECK_NEAR (f.peakDb[0], gainDb (0.5f), 0.3);
     CHECK (contains (f.rows[0].text, "TP"));
@@ -178,7 +178,7 @@ TEST_CASE ("MeterView: loudness bar slot and M / S / I label; loudness off hides
     Feed feed (2, false, true);
     feed.sine (3.5, 0.1f);
 
-    auto draw = [&] { ui.frame (1.0f / 60.0f, [&] { view.draw (feed.engine, hold, settings, 1.0f / 60.0f); }); };
+    auto draw = [&] { ui.frame (1.0f / 60.0f, [&] { (void) view.draw (feed.engine, hold, settings, 1.0f / 60.0f); }); };
     const auto& f = view.lastFrame();
 
     settings.loudnessBar = LoudnessBar::Off;
@@ -222,7 +222,7 @@ TEST_CASE ("MeterView: readout rows follow the settings, in order")
 
     settings.showRange = true;
     settings.showLoudnessMax = true;
-    ui.frame (1.0f / 60.0f, [&] { view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
+    ui.frame (1.0f / 60.0f, [&] { (void) view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
     const auto& f = view.lastFrame();
     REQUIRE (f.numRows == 6);
     CHECK (contains (f.rows[0].text, "TP"));                                  // peak
@@ -234,7 +234,7 @@ TEST_CASE ("MeterView: readout rows follow the settings, in order")
 
     settings.showPeakReadout = settings.showRmsReadout = settings.showMomentary = settings.showShortTerm = false;
     settings.showRange = false;
-    ui.frame (1.0f / 60.0f, [&] { view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
+    ui.frame (1.0f / 60.0f, [&] { (void) view.draw (feed.engine, hold, settings, 1.0f / 60.0f); });
     REQUIRE (f.numRows == 1);
     CHECK (startsWith (f.rows[0].text, "I "));
     CHECK (! f.perChannelReadouts); // nothing to show per channel without peak / RMS
@@ -256,7 +256,7 @@ TEST_CASE ("MeterView: hold lines hold, fall, stay (Inf) or are off; frame-rate 
         const float dt = 1.0f / fps;
         for (float t = 0.0f; t < seconds; t += dt)
         {
-            ui.frame (dt, [&] { view.draw (feed.engine, hold, settings, dt); });
+            ui.frame (dt, [&] { (void) view.draw (feed.engine, hold, settings, dt); });
             feed.silence (dt);
         }
         out = view.lastFrame();
@@ -288,43 +288,52 @@ TEST_CASE ("MeterView: playback reset from the audio side clears the holds and m
     MeterSettings settings;
     Feed feed (2);
     feed.sine (0.1, 1.0f);
-    ui.frame (0.016f, [&] { view.draw (feed.engine, hold, settings, 0.016f); });
+    ui.frame (0.016f, [&] { (void) view.draw (feed.engine, hold, settings, 0.016f); });
     CHECK_NEAR (hold.maxPeakDb, 0.0, 0.05);
 
     feed.sine (0.1, 0.1f);
     feed.engine.resetHolds(); // what processBlock does on a playback start
     feed.sine (0.1, 0.1f);
-    ui.frame (0.016f, [&] { view.draw (feed.engine, hold, settings, 0.016f); });
+    ui.frame (0.016f, [&] { (void) view.draw (feed.engine, hold, settings, 0.016f); });
     CHECK_NEAR (hold.maxPeakDb, -20.0, 0.1);
     CHECK (view.lastFrame().peakHoldDb[0] < -19.0f);
 }
 
-TEST_CASE ("MeterView: click resets holds; right-click menu resets loudness")
+TEST_CASE ("MeterView: click asks for a hold reset; right-click menu for a loudness reset")
 {
+    // The view reports the request; the editor applies it to both meters (resetAllHolds /
+    // resetAllLoudness), so a click on either meter resets both.
     HeadlessUi ui;
     MeterView view ("Test", false);
     MeterHoldState hold;
     MeterSettings settings;
     Feed feed (2, false, true);
     feed.sine (0.5, 1.0f);
-    feed.sine (2.0, 0.1f);
 
-    auto draw = [&] { ui.frame (0.016f, [&] { view.draw (feed.engine, hold, settings, 0.016f); }); };
+    MeterView::Action action = MeterView::Action::None;
+    auto draw = [&]
+    {
+        ui.frame (0.016f, [&] {
+            if (const auto a = view.draw (feed.engine, hold, settings, 0.016f); a != MeterView::Action::None)
+                action = a;
+        });
+    };
     ImGuiIO& io = ImGui::GetIO();
     draw();
-    CHECK_NEAR (hold.maxPeakDb, 0.0, 0.05);
+    CHECK (action == MeterView::Action::None);
 
-    // Hover, press, release: the max readout restarts from the current level.
+    // Hover, press, release.
     io.AddMousePosEvent (HeadlessUi::meterCentre().x, HeadlessUi::meterCentre().y);
     draw();
     io.AddMouseButtonEvent (ImGuiMouseButton_Left, true);
     draw();
     io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
     draw();
-    CHECK (hold.maxPeakDb < -19.0f);
+    CHECK (action == MeterView::Action::ResetHolds);
+    CHECK_NEAR (hold.maxPeakDb, 0.0, 0.05); // the view itself leaves the holds to the editor
 
-    // Right-click opens the menu; "Reset Loudness" (second item) restarts integrated loudness.
-    CHECK (std::isfinite (feed.engine.getLoudness().integrated));
+    // Right-click opens the menu; "Reset Loudness" is its second item.
+    action = MeterView::Action::None;
     io.AddMouseButtonEvent (ImGuiMouseButton_Right, true);
     draw();
     io.AddMouseButtonEvent (ImGuiMouseButton_Right, false);
@@ -342,8 +351,7 @@ TEST_CASE ("MeterView: click resets holds; right-click menu resets loudness")
     io.AddMouseButtonEvent (ImGuiMouseButton_Left, false);
     draw();
     CHECK (g.OpenPopupStack.Size == 0);
-    feed.silence (0.001); // the audio thread applies the request
-    CHECK (! std::isfinite (feed.engine.getLoudness().integrated));
+    CHECK (action == MeterView::Action::ResetLoudness);
 }
 
 TEST_CASE ("MeterView: per-channel readouts and channel labels only when they fit")
@@ -359,13 +367,33 @@ TEST_CASE ("MeterView: per-channel readouts and channel labels only when they fi
         MeterHoldState hold;
         Feed feed (channels);
         feed.sine (0.5, 0.5f); // longer than the 300 ms RMS window
-        ui.frame (0.016f, [&] { view.draw (feed.engine, hold, settings, 0.016f); });
+        ui.frame (0.016f, [&] { (void) view.draw (feed.engine, hold, settings, 0.016f); });
         const auto& f = view.lastFrame();
         CHECK (f.numChannels == channels);
         CHECK (f.perChannelReadouts == (channels == 2));
         CHECK (f.channelLabels == (channels == 2));
         CHECK_NEAR (f.rmsDb[static_cast<size_t> (channels - 1)], gainDb (0.5f) - 3.01f, 0.05);
     }
+}
+
+TEST_CASE ("MeterView: scale value size changes the dB values only, not the readouts")
+{
+    HeadlessUi ui;
+    MeterView view ("Test", false);
+    MeterHoldState hold;
+    MeterSettings settings;
+    Feed feed (2);
+    feed.sine (0.1, 0.5f);
+    const auto& f = view.lastFrame();
+
+    ui.frame (0.016f, [&] { (void) view.draw (feed.engine, hold, settings, 0.016f); });
+    const float axis100 = f.axisTextSize, readout100 = f.readoutTextSize;
+    CHECK (axis100 > 0.0f && readout100 > 0.0f);
+
+    settings.scaleTextPercent = 150.0f;
+    ui.frame (0.016f, [&] { (void) view.draw (feed.engine, hold, settings, 0.016f); });
+    CHECK_NEAR (f.axisTextSize, axis100 * 1.5f, 1.0);
+    CHECK_NEAR (f.readoutTextSize, readout100, 0.01);
 }
 
 TEST_CASE ("MeterView: draw does not allocate once running")
@@ -387,11 +415,11 @@ TEST_CASE ("MeterView: draw does not allocate once running")
         ui.frame (0.016f, [&] {
             if (i < 20) // warm-up: scale and labels are built on the first frames
             {
-                view.draw (feed.engine, hold, settings, 0.016f);
+                (void) view.draw (feed.engine, hold, settings, 0.016f);
                 return;
             }
             const sm3test::ScopedAllocationCount count;
-            view.draw (feed.engine, hold, settings, 0.016f);
+            (void) view.draw (feed.engine, hold, settings, 0.016f);
             allocations += count.count();
         });
     }

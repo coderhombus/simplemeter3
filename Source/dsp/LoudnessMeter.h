@@ -65,10 +65,12 @@ struct KWeighting
       Every tick updates (so a display can move smoothly; EBU asks for at least 10 Hz):
         momentary   : last 400 ms (40 ticks, rectangular window), ungated
         short-term  : last 3 s (300 ticks), ungated
-        max M / S   : largest momentary / short-term since the last reset (EBU: reset together
-                      with the integrated measurement), over windows entirely after the reset
       At a sub-block boundary the last 40 / 300 ticks are exactly the last 4 / 30 sub-blocks,
       so these are the standard values then. Every completed sub-block updates:
+        max M / S   : largest momentary / short-term since the last reset (EBU: reset together
+                      with the integrated measurement), over windows entirely after the reset.
+                      Taken on the 100 ms grid only (like other meters), not every tick, so the
+                      maxima match meters that update at 10 Hz.
         integrated  : 400 ms gating blocks with 75 % overlap (one per sub-block), absolute gate
                       -70 LUFS, relative gate -10 LU below the absolute-gated loudness
         LRA         : short-term values (once the 3 s window has filled), absolute gate -70 LUFS,
@@ -150,7 +152,6 @@ public:
         std::fill (rangeHist.begin(), rangeHist.end(), Bin {});
         integratedBins = rangeBins = UsedRange {};
         programmeSubBlocks = 0;
-        programmeTicks = 0;
         current.integrated = current.range = kNoValue;
         current.momentaryMax = current.shortTermMax = kNoValue;
         // Maxima restart once a full window of post-reset audio has been measured.
@@ -193,16 +194,16 @@ public:
                 tickPos = (tickPos + 1) % kShortTermTicks;
                 tickEnergy = 0.0;
                 ++tickIndex;
-                ++programmeTicks;
 
-                if (subBlockCount == subBlockLength)
+                const bool subBlockDone = subBlockCount == subBlockLength;
+                if (subBlockDone)
                 {
                     completeSubBlock (subBlockEnergy / static_cast<double> (subBlockLength));
                     subBlockEnergy = 0.0;
                     subBlockCount = 0;
                     tickIndex = 0;
                 }
-                completeTick();
+                completeTick (subBlockDone);
                 updated = true;
             }
         }
@@ -329,7 +330,7 @@ private:
         return (subBlockLength * (t + 1)) / kTicksPerBlock;
     }
 
-    void completeTick() noexcept
+    void completeTick (bool onSubBlockBoundary) noexcept
     {
         auto loudnessOfLast = [this] (int count)
         {
@@ -346,10 +347,12 @@ private:
         current.momentary = loudnessOfLast (kMomentaryTicks);
         current.shortTerm = loudnessOfLast (kShortTermTicks);
 
-        // Maxima only count windows that lie entirely after the last programme reset.
-        if (programmeTicks >= kMomentaryTicks && current.momentary > current.momentaryMax)
+        // Maxima: on the 100 ms grid, and only over windows entirely after the last programme reset.
+        if (! onSubBlockBoundary)
+            return;
+        if (programmeSubBlocks >= kMomentaryBlocks && current.momentary > current.momentaryMax)
             current.momentaryMax = current.momentary;
-        if (programmeTicks >= kShortTermTicks && current.shortTerm > current.shortTermMax)
+        if (programmeSubBlocks >= kShortTermBlocks && current.shortTerm > current.shortTermMax)
             current.shortTermMax = current.shortTerm;
     }
 
@@ -417,7 +420,6 @@ private:
     std::array<Tick, kShortTermTicks> ticks {};
     int tickPos = 0, tickIndex = 0;
     double tickEnergy = 0.0;
-    std::int64_t programmeTicks = 0;      // since resetProgramme (maxima)
     int recentPos = 0;
     std::int64_t completedSubBlocks = 0;  // since resetAll (windows)
     std::int64_t programmeSubBlocks = 0;  // since resetProgramme (integrated / range)

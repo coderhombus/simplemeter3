@@ -167,6 +167,7 @@ MeterSettings allNonDefault()
     s.range = { -60.0f, 12.0f, 2.5f };
     s.tickStepDb = 3.0f;
     s.showTickLabels = false;
+    s.scaleTextPercent = 130.0f;
     s.autoHideTabBar = false;
     s.allowKeyboardInput = false;
     s.editorWidth = 1000;
@@ -254,6 +255,7 @@ TEST_CASE ("MeterSettings: missing, invalid and out-of-range values")
         { "meterMaxDb", std::numeric_limits<double>::quiet_NaN() },
         { "skew", -3.0 },
         { "tickStepDb", 100.0 },
+        { "scaleTextPercent", 1000.0 },
         { "editorWidth", 1.0e12 },
         { "editorHeight", 10.0 },
         { "someFutureKey", 1.0 },
@@ -267,6 +269,7 @@ TEST_CASE ("MeterSettings: missing, invalid and out-of-range values")
     CHECK (s.range.minDb < s.range.maxDb);
     CHECK (s.range.skew == MeterRange::kMinSkew);
     CHECK (s.tickStepDb == 12.0f);
+    CHECK (s.scaleTextPercent == MeterSettings::kMaxScaleTextPercent);
     CHECK (s.editorWidth == MeterSettings {}.editorWidth); // absurd value ignored
     CHECK (s.editorHeight == MeterSettings::kMinEditorHeight);
     CHECK (s == s.sanitised());

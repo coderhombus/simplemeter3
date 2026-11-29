@@ -79,6 +79,8 @@ struct MeterSettings
     dsp::MeterRange range {};
     float tickStepDb = 6.0f;
     bool showTickLabels = true;
+    float scaleTextPercent = 100.0f; // size of the scale's dB values (font and axis width)
+    static constexpr float kMinScaleTextPercent = 60.0f, kMaxScaleTextPercent = 160.0f;
 
     // Editor
     bool autoHideTabBar = true; ///< "Show Tab Bar" menu item (true: auto-hide, false: no tab bar)
@@ -93,6 +95,8 @@ struct MeterSettings
         if (s.rmsMode != dsp::RmsMode::SlidingWindow && s.rmsMode != dsp::RmsMode::Exponential)
             s.rmsMode = dsp::RmsMode::SlidingWindow;
         s.range = s.range.sanitised();
+        s.scaleTextPercent = std::isfinite (s.scaleTextPercent)
+            ? std::clamp (s.scaleTextPercent, kMinScaleTextPercent, kMaxScaleTextPercent) : 100.0f;
         s.tickStepDb = std::isfinite (s.tickStepDb) ? std::clamp (std::round (s.tickStepDb), 1.0f, 12.0f) : 6.0f;
         if (s.rmsHistory != dsp::RmsHistory::Exact && s.rmsHistory != dsp::RmsHistory::Millisecond)
             s.rmsHistory = dsp::RmsHistory::Exact;
@@ -141,6 +145,7 @@ struct MeterSettings
                 break;
             case SettingsGroup::Scale:
                 range = d.range; tickStepDb = d.tickStepDb; showTickLabels = d.showTickLabels;
+                scaleTextPercent = d.scaleTextPercent;
                 break;
             case SettingsGroup::Display:
                 frameRateCap = d.frameRateCap;
@@ -185,6 +190,7 @@ struct MeterSettings
             { "skew",               range.skew },
             { "tickStepDb",         tickStepDb },
             { "showTickLabels",     showTickLabels ? 1.0 : 0.0 },
+            { "scaleTextPercent",   scaleTextPercent },
             { "autoHideTabBar",     autoHideTabBar ? 1.0 : 0.0 },
             { "allowKeyboardInput", allowKeyboardInput ? 1.0 : 0.0 },
             { "rmsHistory",         static_cast<double> (static_cast<int> (rmsHistory)) },
@@ -248,6 +254,7 @@ struct MeterSettings
         readFloat ("skew", s.range.skew);
         readFloat ("tickStepDb", s.tickStepDb);
         readBool  ("showTickLabels", s.showTickLabels);
+        readFloat ("scaleTextPercent", s.scaleTextPercent);
         readBool  ("autoHideTabBar", s.autoHideTabBar);
         readBool  ("allowKeyboardInput", s.allowKeyboardInput);
         if (auto v = get ("rmsHistory"))
