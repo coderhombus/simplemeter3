@@ -1,6 +1,8 @@
 # simplemeter3
 
-A JUCE audio plugin (VST3 + Standalone) with a Dear ImGui / ImPlot meter UI.
+A JUCE audio plugin (VST3 + Standalone) with a Dear ImGui / ImPlot meter UI: peak or true
+peak, RMS, and loudness (ITU-R BS.1770-5 / EBU R128: momentary, short-term, integrated,
+loudness range) for 1 to 64 channels, with channel weighting from the host's layout.
 
 The project is built with [xmake](https://xmake.io). It doesn't use Projucer and
 doesn't depend on any IDE: it builds from the terminal, VS Code, Zed, Gram or Xcode.
@@ -70,16 +72,26 @@ xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests
 ```
 
 - `simplemeter3_Tests` (`tests/*.cpp`) covers the engine-independent code in `Source/dsp`
-  and `Source/state`: RMS and peak measurement, non-finite input, window changes, block-size
-  independence, dB mapping, ticks, readouts, ballistics and settings validation. It includes a
+  and `Source/state`: RMS and peak measurement (exact and 1 ms histories), non-finite input,
+  window changes, block-size independence, dB mapping, ticks, readouts, ballistics, holds and
+  settings validation; K-weighting coefficients, EBU Tech 3341 (cases 1-5 at 44.1-192 kHz)
+  and Tech 3342 (LRA cases 1-4), channel weights, true peak (BS.1770 Annex 2; SIMD path
+  identical to the scalar one). It includes a
   stress test of the audio/UI thread interface; run it under ThreadSanitizer with
   `xmake f -m debug --policies=build.sanitizer.thread && xmake test`.
-- `simplemeter3_HostTests` (`tests/host/`) runs the real processor and editor: bus layouts,
-  `processBlock` metering, state save/load (including corrupt and old states) and repeated
-  editor open/close with two instances. Editor tests need a display. On a headless Linux
+- `simplemeter3_HostTests` (`tests/host/`) runs the real processor and editor: bus layouts
+  (5.1, 7.1.4, ambisonic, 64 discrete; 65 refused), layout names and loudness weights,
+  `processBlock` metering, reset on playback start (fake play head), no allocation in
+  `processBlock` with every feature on, concurrent UI reads, state save/load (including
+  corrupt and old states) and repeated editor open/close with two instances. Editor tests need a display. On a headless Linux
   machine use Xvfb: `Xvfb :99 & DISPLAY=:99 xmake run simplemeter3_HostTests`.
   `SM3_VISUAL=1 xmake run simplemeter3_HostTests visual` opens an editor fed with a known
   signal (L: -6 dBFS peak / -9.01 dBFS RMS, R: -20 / -23.01) for a visual check.
+
+`SM3_VISUAL_LAYOUT=714` does the same on a 7.1.4 bus.
+- `simplemeter3_Bench` (`tests/bench/`) prints the metering cost per feature in ns per sample
+  and channel: `xmake f -m release && xmake build simplemeter3_Bench && xmake run simplemeter3_Bench`.
+  Add `-DSM3_TRUEPEAK_FORCE_SCALAR` to compare the true-peak SIMD path with the portable one.
 
 Things only a DAW can verify (REAPER first) are listed in `tests/MANUAL.md`.
 
@@ -146,9 +158,13 @@ debuggers at all. Use REAPER, Bitwig, or JUCE's own AudioPluginHost
 Source/
     PluginProcessor.*       audio entry points, buses, state save/load
     PluginEditor.*          ImGui editor on juce::OpenGLContext (threads/lifetimes documented in the header)
-    PluginConfig.h          compile-time configuration (kMaxChannels)
+    PluginConfig.h          compile-time configuration (kMaxChannels = 64)
+    ChannelLayout.h         host layout -> channel names and BS.1770 loudness weights
     Parameters.h            automatable parameters, defined in one table (currently none)
-    dsp/LevelMeter.h        peak + RMS measurement, lock-free audio <-> UI interface (no JUCE)
+    dsp/MeterEngine.h       one meter: level + true peak + loudness, lock-free audio <-> UI interface
+    dsp/LevelMeter.h        peak + RMS measurement (sliding window, exact or 1 ms history; exponential)
+    dsp/TruePeakDetector.h  BS.1770 4x oversampled true peak (SSE2 / NEON / scalar)
+    dsp/LoudnessMeter.h     K-weighting, M/S/I, LRA (gating histograms; no allocation after prepare)
     dsp/MeterScale.h        dB mapping, ticks, readouts, ballistics (no JUCE)
     state/MeterSettings.h   saved non-automatable settings + validation (no JUCE)
     ui/MeterView.*          draws one meter with ImPlot
@@ -158,7 +174,7 @@ Source/
 tests/                      unit tests, host tests, manual DAW checklist
 ```
 
-Threads: the audio thread only touches `LevelMeter::process()`; the editor reads meters
+Threads: the audio thread only touches `MeterEngine::process()` and the playback-reset check; the editor reads meters
 lock-free and changes settings through atomics; ImGui runs entirely on JUCE's OpenGL
 render thread.
 

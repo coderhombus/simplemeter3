@@ -259,3 +259,56 @@ TEST_CASE ("LevelMeter: concurrent UI requests while processing (run under TSan)
     audio.join();
     CHECK (allFinite);
 }
+
+TEST_CASE ("LevelMeter: millisecond history matches the exact history (window in whole ms)")
+{
+    const double fs = 48000.0;
+    using sm3::dsp::RmsHistory;
+    for (float windowMs : { 1.0f, 10.0f, 300.0f, 5000.0f })
+    {
+        LevelMeter exact, ms;
+        exact.setWindowMs (windowMs);
+        ms.setWindowMs (windowMs);
+        ms.setHistory (RmsHistory::Millisecond);
+        exact.prepare (fs, 1);
+        ms.prepare (fs, 1);
+        // Feed a whole number of ms so both windows end at the same sample.
+        auto gen = [&] (int, long i) { return sine (i, fs, 997.0, 0.5) + 0.1f * sine (i, fs, 50.0); };
+        run (exact, 1, 48000L * 6, 480, gen);
+        run (ms, 1, 48000L * 6, 480, gen);
+        CHECK_NEAR (db (ms.getRms (0)), db (exact.getRms (0)), 1.0e-3);
+        CHECK (ms.getAppliedWindowSamples() == exact.getAppliedWindowSamples());
+    }
+
+    // Fractional windows are rounded to whole ms; block size doesn't matter.
+    LevelMeter a, b;
+    a.setHistory (RmsHistory::Millisecond);
+    b.setHistory (RmsHistory::Millisecond);
+    a.setWindowMs (12.4f);
+    a.prepare (fs, 1);
+    b.prepare (fs, 1);
+    run (a, 1, 4800, 7, [] (int, long) { return 0.25f; });
+    CHECK (a.getAppliedWindowSamples() == 12 * 48);
+    CHECK_NEAR (db (a.getRms (0)), -12.0412, 1.0e-3);
+    b.setWindowMs (12.4f);
+    run (b, 1, 4800, 4800, [] (int, long) { return 0.25f; });
+    CHECK_NEAR (a.getRms (0), b.getRms (0), 1.0e-6);
+}
+
+TEST_CASE ("LevelMeter: exact history falls back to milliseconds above the memory budget")
+{
+    using sm3::dsp::RmsHistory;
+    LevelMeter m;
+    m.prepare (48000.0, 2);
+    CHECK (m.isExactHistoryAvailable());
+
+    m.prepare (192000.0, LevelMeter::maxChannels); // 64 ch * 5 s * 192 kHz is far above the budget
+    CHECK (! m.isExactHistoryAvailable());
+    CHECK (m.getHistory() == RmsHistory::Exact); // the request is kept...
+    std::vector<std::vector<float>> data (LevelMeter::maxChannels, std::vector<float> (960, 0.5f));
+    std::vector<const float*> ptrs;
+    for (auto& d : data) ptrs.push_back (d.data());
+    for (int i = 0; i < 300; ++i)
+        m.process (ptrs.data(), LevelMeter::maxChannels, 960);
+    CHECK_NEAR (db (m.getRms (LevelMeter::maxChannels - 1)), -6.0206, 1.0e-3); // ...and it still measures
+}

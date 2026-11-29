@@ -10,11 +10,59 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 
+#include <atomic>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <memory>
 #include <thread>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
+
+//==============================================================================
+// Allocation counter: counts operator new on threads that opted in (the simulated audio thread).
+namespace
+{
+thread_local bool countAllocations = false;
+std::atomic<long> allocationCount { 0 };
+
+void* countedAlloc (std::size_t size)
+{
+    if (countAllocations)
+        allocationCount.fetch_add (1, std::memory_order_relaxed);
+    if (void* p = std::malloc (size == 0 ? 1 : size))
+        return p;
+    throw std::bad_alloc();
+}
+
+void* countedAlignedAlloc (std::size_t size, std::align_val_t align)
+{
+    if (countAllocations)
+        allocationCount.fetch_add (1, std::memory_order_relaxed);
+    const auto a = static_cast<std::size_t> (align);
+    const std::size_t rounded = ((size == 0 ? 1 : size) + a - 1) / a * a;
+    if (void* p = std::aligned_alloc (a, rounded))
+        return p;
+    throw std::bad_alloc();
+}
+} // namespace
+
+void* operator new (std::size_t size) { return countedAlloc (size); }
+void* operator new[] (std::size_t size) { return countedAlloc (size); }
+void* operator new (std::size_t size, const std::nothrow_t&) noexcept { try { return countedAlloc (size); } catch (...) { return nullptr; } }
+void* operator new[] (std::size_t size, const std::nothrow_t&) noexcept { try { return countedAlloc (size); } catch (...) { return nullptr; } }
+void* operator new (std::size_t size, std::align_val_t a) { return countedAlignedAlloc (size, a); }
+void* operator new[] (std::size_t size, std::align_val_t a) { return countedAlignedAlloc (size, a); }
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete (void* p, const std::nothrow_t&) noexcept { std::free (p); }
+void operator delete[] (void* p, const std::nothrow_t&) noexcept { std::free (p); }
+void operator delete (void* p, std::align_val_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::align_val_t) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t, std::align_val_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t, std::align_val_t) noexcept { std::free (p); }
 
 namespace
 {
@@ -98,8 +146,9 @@ TEST_CASE ("Host: processBlock meters input and output")
 
     for (int m = 0; m < Simplemeter3AudioProcessor::numMeters; ++m)
     {
-        auto& meter = p->getMeter (m);
-        CHECK (meter.getNumChannels() == 2);
+        auto& engine = p->getMeter (m);
+        auto& meter = engine.getLevel();
+        CHECK (engine.getNumChannels() == 2);
         CHECK_NEAR (juce::Decibels::gainToDecibels (meter.getRms (0)), -3.0103, 0.01);
         CHECK_NEAR (juce::Decibels::gainToDecibels (meter.getRms (1)), -9.0309, 0.01);
         CHECK_NEAR (meter.takePeak (0), 1.0, 1.0e-3);
@@ -135,8 +184,8 @@ TEST_CASE ("Host: state round trip")
     b->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     CHECK (b->getSettings() == s);
     CHECK (b->getGuiLayout() == a->getGuiLayout());
-    CHECK (b->getMeter (0).getWindowMs() == 1000.0f);
-    CHECK (b->getMeter (1).getMode() == sm3::dsp::RmsMode::Exponential);
+    CHECK (b->getMeter (0).getLevel().getWindowMs() == 1000.0f);
+    CHECK (b->getMeter (1).getLevel().getMode() == sm3::dsp::RmsMode::Exponential);
 }
 
 TEST_CASE ("Host: invalid and legacy state")
@@ -177,6 +226,267 @@ TEST_CASE ("Host: invalid and legacy state")
     const auto loaded = p->getSettings();
     CHECK (loaded.range.minDb < loaded.range.maxDb);
     CHECK (loaded.rmsWindowMs == sm3::dsp::LevelMeter::kMinWindowMs);
+}
+
+namespace
+{
+/** Play head whose transport state the test controls. */
+struct FakePlayHead final : juce::AudioPlayHead
+{
+    bool playing = false;
+    bool hasInfo = true;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        if (! hasInfo)
+            return {};
+        PositionInfo info;
+        info.setIsPlaying (playing);
+        return info;
+    }
+};
+
+void fill (juce::AudioBuffer<float>& b, float gain, long& n, double fs)
+{
+    for (int i = 0; i < b.getNumSamples(); ++i, ++n)
+    {
+        const float s = gain * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * 997.0 * static_cast<double> (n) / fs));
+        for (int ch = 0; ch < b.getNumChannels(); ++ch)
+            b.setSample (ch, i, s);
+    }
+}
+
+/** Runs the processor for `seconds` of a sine at `gain`. */
+void run (Simplemeter3AudioProcessor& p, juce::AudioBuffer<float>& b, float gain, double seconds, long& n, double fs = 48000.0)
+{
+    juce::MidiBuffer midi;
+    const long blocks = static_cast<long> (seconds * fs / b.getNumSamples());
+    for (long i = 0; i < blocks; ++i)
+    {
+        fill (b, gain, n, fs);
+        p.processBlock (b, midi);
+    }
+}
+} // namespace
+
+TEST_CASE ("Host: surround and large channel layouts")
+{
+    using CS = juce::AudioChannelSet;
+    auto p = makeProcessor();
+    CHECK (sm3::config::kMaxChannels == 64);
+    CHECK (p->checkBusesLayoutSupported (layout (CS::create7point1point4(), CS::create7point1point4())));
+    CHECK (p->checkBusesLayoutSupported (layout (CS::discreteChannels (64), CS::discreteChannels (64))));
+    CHECK (! p->checkBusesLayoutSupported (layout (CS::discreteChannels (65), CS::discreteChannels (65))));
+    CHECK (p->checkBusesLayoutSupported (layout (CS::ambisonic (3), CS::ambisonic (3))));
+
+    // 5.1: L R C Lfe Ls Rs -> weights 1 1 1 0 1.41 1.41
+    REQUIRE (p->setBusesLayout (layout (CS::create5point1(), CS::create5point1())));
+    p->prepareToPlay (48000.0, 256);
+    {
+        const auto info = p->getLayoutInfo();
+        CHECK (info.numChannels == 6);
+        const auto set = CS::create5point1();
+        for (int ch = 0; ch < 6; ++ch)
+        {
+            const auto type = set.getTypeOfChannel (ch);
+            const float expected = type == CS::LFE ? 0.0f
+                                 : (type == CS::leftSurround || type == CS::rightSurround) ? 1.41f : 1.0f;
+            CHECK_NEAR (info.loudnessWeights[static_cast<size_t> (ch)], expected, 1.0e-6);
+            CHECK (std::strlen (info.names[static_cast<size_t> (ch)].data()) > 0);
+        }
+        CHECK (p->getMeter (1).getNumChannels() == 6);
+    }
+
+    // A sine on every channel of 5.1: LFE ignored, surrounds +1.5 dB (10 log10 1.41).
+    {
+        juce::AudioBuffer<float> b (6, 480);
+        long n = 0;
+        run (*p, b, 0.1f, 4.0, n);
+        const float m = p->getMeter (1).getLoudness().momentary;
+        // Compared with the same sine on one (mono) channel: L R C at weight 1, Ls Rs at 1.41,
+        // Lfe at 0 -> 3 + 2 * 1.41 = 5.82 times the power, +7.65 dB.
+        juce::AudioBuffer<float> one (1, 480);
+        auto mono = makeProcessor();
+        REQUIRE (mono->setBusesLayout (layout (CS::mono(), CS::mono())));
+        mono->prepareToPlay (48000.0, 480);
+        long n1 = 0;
+        run (*mono, one, 0.1f, 4.0, n1);
+        const float m1 = mono->getMeter (1).getLoudness().momentary;
+        CHECK_NEAR (m - m1, 10.0 * std::log10 (5.82), 0.05);
+    }
+
+    // 7.1.4 and 64 discrete: everything prepared and named; discrete channels are numbered.
+    REQUIRE (p->setBusesLayout (layout (CS::create7point1point4(), CS::create7point1point4())));
+    p->prepareToPlay (48000.0, 256);
+    CHECK (p->getLayoutInfo().numChannels == 12);
+    const auto gen = p->getLayoutGeneration();
+    REQUIRE (p->setBusesLayout (layout (CS::discreteChannels (64), CS::discreteChannels (64))));
+    p->prepareToPlay (192000.0, 256);
+    CHECK (p->getLayoutGeneration() != gen);
+    const auto info64 = p->getLayoutInfo();
+    CHECK (info64.numChannels == 64);
+    CHECK (std::strcmp (info64.names[0].data(), "1") == 0);
+    CHECK (std::strcmp (info64.names[63].data(), "64") == 0);
+    CHECK (p->getMeter (0).getNumChannels() == 64);
+    {
+        juce::AudioBuffer<float> b (64, 512);
+        long n = 0;
+        run (*p, b, 0.5f, 0.5, n, 192000.0);
+        CHECK_NEAR (juce::Decibels::gainToDecibels (p->getMeter (0).getLevel().getRms (63)), -9.03, 0.05);
+    }
+}
+
+TEST_CASE ("Host: reset on playback start")
+{
+    auto p = makeProcessor();
+    p->setPlayConfigDetails (2, 2, 48000.0, 480);
+    p->prepareToPlay (48000.0, 480);
+    FakePlayHead head;
+    p->setPlayHead (&head);
+    auto s = p->getSettings();
+    s.resetHoldsOnPlayback = true;
+    s.resetLoudnessOnPlayback = true;
+    p->setSettings (s);
+
+    juce::AudioBuffer<float> b (2, 480);
+    long n = 0;
+    auto& out = p->getMeter (1);
+
+    // Loud while stopped, then quiet from playback start: integrated must only see the quiet part.
+    run (*p, b, 1.0f, 3.0, n);
+    const auto genBefore = out.getHoldResetGeneration();
+    head.playing = true;
+    run (*p, b, 0.1f, 5.0, n);
+    CHECK (out.getHoldResetGeneration() == genBefore + 1); // exactly one reset per start
+    // Two channels of a -20 dBFS (peak) 997 Hz sine: -23.0 LUFS each, -20.0 LUFS together.
+    CHECK_NEAR (out.getLoudness().integrated, -20.0, 0.6);
+
+    // Still playing (loop wraps, seeks): no further resets. Stop and start again: one more.
+    run (*p, b, 0.1f, 1.0, n);
+    CHECK (out.getHoldResetGeneration() == genBefore + 1);
+    head.playing = false;
+    run (*p, b, 0.1f, 0.5, n);
+    head.playing = true;
+    run (*p, b, 0.1f, 0.5, n);
+    CHECK (out.getHoldResetGeneration() == genBefore + 2);
+
+    // Default: loudness is NOT reset on playback (integrated keeps accumulating).
+    s.resetLoudnessOnPlayback = false;
+    p->setSettings (s);
+    head.playing = false;
+    run (*p, b, 1.0f, 3.0, n); // loud, while stopped
+    const float integratedBefore = out.getLoudness().integrated;
+    head.playing = true;
+    run (*p, b, 0.1f, 0.5, n);
+    CHECK (out.getLoudness().integrated > integratedBefore - 1.0f); // loud part still counted
+    CHECK (sm3::state::MeterSettings {}.resetLoudnessOnPlayback == false);
+    CHECK (sm3::state::MeterSettings {}.resetHoldsOnPlayback == false);
+
+    // No transport information: never resets. Offline renders report playing and reset once.
+    head.hasInfo = false;
+    const auto genNoInfo = out.getHoldResetGeneration();
+    run (*p, b, 0.1f, 1.0, n);
+    CHECK (out.getHoldResetGeneration() == genNoInfo);
+    p->setPlayHead (nullptr);
+    run (*p, b, 0.1f, 1.0, n);
+    CHECK (out.getHoldResetGeneration() == genNoInfo);
+
+    p->setNonRealtime (true);
+    head.hasInfo = true;
+    head.playing = false;
+    p->setPlayHead (&head);
+    p->prepareToPlay (48000.0, 480);
+    head.playing = true;
+    const auto genOffline = out.getHoldResetGeneration();
+    run (*p, b, 0.1f, 1.0, n);
+    CHECK (out.getHoldResetGeneration() == genOffline + 1);
+    p->setPlayHead (nullptr);
+}
+
+TEST_CASE ("Host: processBlock does not allocate (all features on)")
+{
+    using CS = juce::AudioChannelSet;
+
+    // The counter itself works (the replacement operator new is the one in use).
+    allocationCount = 0;
+    std::thread ([] {
+        countAllocations = true;
+        void* volatile probe = ::operator new (16); // a direct call: never elided, unlike a new-expression
+        countAllocations = false;
+        ::operator delete (probe);
+    }).join();
+    REQUIRE (allocationCount.load() == 1);
+
+    for (const auto& set : { CS::stereo(), CS::create7point1point4(), CS::discreteChannels (64) })
+    {
+        auto p = makeProcessor();
+        REQUIRE (p->setBusesLayout (layout (set, set)));
+        auto s = p->getSettings();
+        s.truePeakInput = s.truePeakOutput = s.loudnessInput = s.loudnessOutput = true;
+        s.resetHoldsOnPlayback = s.resetLoudnessOnPlayback = true;
+        p->setSettings (s);
+        p->prepareToPlay (96000.0, 512);
+        FakePlayHead head;
+        p->setPlayHead (&head);
+
+        juce::AudioBuffer<float> b (set.size(), 512);
+        juce::MidiBuffer midi;
+        long n = 0;
+        allocationCount = 0;
+        std::thread audio ([&] {
+            countAllocations = true;
+            for (int i = 0; i < 400; ++i)
+            {
+                head.playing = (i / 100) % 2 == 1; // play/stop edges
+                if (i == 150) { p->getMeter (1).requestLoudnessReset(); }
+                if (i == 250) { p->getMeter (0).setTruePeakEnabled (false); p->getMeter (0).getLevel().setHistory (sm3::dsp::RmsHistory::Millisecond); }
+                fill (b, 0.3f, n, 96000.0);
+                p->processBlock (b, midi);
+            }
+            countAllocations = false;
+        });
+        audio.join();
+        CHECK (allocationCount.load() == 0);
+        p->setPlayHead (nullptr);
+    }
+}
+
+TEST_CASE ("Host: meter engine is safe to read while the audio thread runs")
+{
+    // Intended for the TSan build: UI-style reads and setting changes race the audio thread.
+    auto p = makeProcessor();
+    p->setPlayConfigDetails (2, 2, 48000.0, 64);
+    p->prepareToPlay (48000.0, 64);
+    std::atomic<bool> done { false };
+    std::thread audio ([&] {
+        juce::AudioBuffer<float> b (2, 64);
+        juce::MidiBuffer midi;
+        long n = 0;
+        for (int i = 0; i < 20000; ++i) { fill (b, 0.5f, n, 48000.0); p->processBlock (b, midi); }
+        done = true;
+    });
+    int reads = 0;
+    while (! done)
+    {
+        for (int m = 0; m < 2; ++m)
+        {
+            auto& e = p->getMeter (m);
+            (void) e.getLevel().takePeak (0);
+            (void) e.takeTruePeak (1);
+            (void) e.getLoudness();
+            (void) e.takeMomentaryPeak();
+            (void) e.getHoldResetGeneration();
+            e.setTruePeakEnabled ((reads & 64) != 0);
+            e.setLoudnessEnabled ((reads & 128) == 0);
+            if ((reads & 255) == 0) e.requestLoudnessReset();
+        }
+        auto s = p->getSettings();
+        s.rmsWindowMs = (reads & 1) ? 100.0f : 400.0f;
+        s.rmsHistory = (reads & 2) ? sm3::dsp::RmsHistory::Millisecond : sm3::dsp::RmsHistory::Exact;
+        p->setSettings (s);
+        ++reads;
+    }
+    audio.join();
+    CHECK (reads > 0);
 }
 
 TEST_CASE ("Host: editor open/close cycles, before and after prepareToPlay")
@@ -241,7 +551,12 @@ TEST_CASE ("Host: visual check (SM3_VISUAL=1 only)")
         return;
 
     auto p = makeProcessor();
-    p->setPlayConfigDetails (2, 2, 48000.0, 128);
+    // SM3_VISUAL_LAYOUT=714: a 7.1.4 bus (every channel gets the left signal).
+    const bool surround = std::getenv ("SM3_VISUAL_LAYOUT") != nullptr && std::strcmp (std::getenv ("SM3_VISUAL_LAYOUT"), "714") == 0;
+    if (surround)
+        REQUIRE (p->setBusesLayout (layout (juce::AudioChannelSet::create7point1point4(), juce::AudioChannelSet::create7point1point4())));
+    else
+        p->setPlayConfigDetails (2, 2, 48000.0, 128);
     p->prepareToPlay (48000.0, 128);
 
     std::unique_ptr<juce::AudioProcessorEditor> editor;
@@ -264,7 +579,7 @@ TEST_CASE ("Host: visual check (SM3_VISUAL=1 only)")
     }
     const char* secondsEnv = std::getenv ("SM3_VISUAL_SECONDS");
     const int seconds = secondsEnv != nullptr ? std::atoi (secondsEnv) : 6;
-    juce::AudioBuffer<float> buffer (2, 128);
+    juce::AudioBuffer<float> buffer (surround ? 12 : 2, 128);
     juce::MidiBuffer midi;
     const auto start = juce::Time::getMillisecondCounterHiRes();
     long n = 0;
@@ -277,6 +592,8 @@ TEST_CASE ("Host: visual check (SM3_VISUAL=1 only)")
             const float s = std::sin (2.0f * juce::MathConstants<float>::pi * 1000.0f * float (n % 48000) / 48000.0f);
             buffer.setSample (0, i, (burst ? 1.0f : 0.5011872f) * s);  // -6 dBFS
             buffer.setSample (1, i, (burst ? 1.0f : 0.1f) * s);        // -20 dBFS
+            for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
+                buffer.setSample (ch, i, 0.5011872f * s / static_cast<float> (ch));
         }
         p->processBlock (buffer, midi);
         juce::Thread::sleep (2); // ~ real time at 128 samples / 48 kHz

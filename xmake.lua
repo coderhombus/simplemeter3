@@ -110,6 +110,21 @@ target("simplemeter3_Tests")
 target_end()
 
 ------------------------------------------------------------------------------
+-- Metering cost per feature (ns per sample and channel). Use a release build:
+--   xmake f -m release && xmake build simplemeter3_Bench && xmake run simplemeter3_Bench
+------------------------------------------------------------------------------
+target("simplemeter3_Bench")
+    set_kind("binary")
+    set_default(false)
+    set_languages("c++20")
+    add_files("tests/bench/*.cpp")
+    add_includedirs("Source")
+    if not is_plat("windows") then
+        add_syslinks("pthread")
+    end
+target_end()
+
+------------------------------------------------------------------------------
 -- Integration tests with JUCE: real processor + editor (state, layouts, metering,
 -- editor lifecycle). Editor tests need a display; they are skipped without one.
 --   xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests

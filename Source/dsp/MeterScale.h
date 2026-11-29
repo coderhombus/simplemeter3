@@ -188,6 +188,51 @@ struct PeakBallistics
     void reset() noexcept { displayedDb = kFloorDb; }
 };
 
+/**
+    Hold indicator: follows rises immediately, holds the maximum for `holdSeconds`, then falls at
+    the release rate (dB per second) until it meets the input again. holdSeconds < 0 holds until
+    reset(). Time-based, so the hold and fall times are the same at any GUI frame rate.
+    Feed it maxima taken since the previous frame so no peak between frames is missed.
+*/
+struct HoldIndicator
+{
+    float releaseDbPerSecond = PeakBallistics::kDefaultReleaseDbPerSecond;
+    float heldDb = kFloorDb;
+    float holdRemaining = 0.0f;
+
+    float step (float inputDb, float holdSeconds, float deltaSeconds) noexcept
+    {
+        if (! std::isfinite (inputDb))
+            inputDb = kFloorDb;
+        if (! std::isfinite (deltaSeconds) || deltaSeconds < 0.0f)
+            deltaSeconds = 0.0f;
+        deltaSeconds = std::min (deltaSeconds, 1.0f);
+
+        if (inputDb >= heldDb)
+        {
+            heldDb = inputDb;
+            holdRemaining = holdSeconds;
+            return heldDb;
+        }
+        if (holdSeconds < 0.0f) // infinite
+            return heldDb;
+
+        // Spend the remaining hold time first, then fall for the rest of this frame.
+        const float holdUsed = std::min (holdRemaining, deltaSeconds);
+        holdRemaining -= holdUsed;
+        const float fallTime = deltaSeconds - holdUsed;
+        if (fallTime > 0.0f)
+            heldDb = std::max ({ inputDb, heldDb - releaseDbPerSecond * fallTime, kFloorDb });
+        return heldDb;
+    }
+
+    void reset() noexcept
+    {
+        heldDb = kFloorDb;
+        holdRemaining = 0.0f;
+    }
+};
+
 /** Colour band of a level: 0 = normal, 1 = within 12 dB of full scale, 2 = above 0 dBFS. */
 inline int levelBand (float db) noexcept
 {

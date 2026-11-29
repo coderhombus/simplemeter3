@@ -27,8 +27,51 @@ Simplemeter3AudioProcessor::Simplemeter3AudioProcessor()
 //==============================================================================
 void Simplemeter3AudioProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
 {
-    meters[inputMeterIndex].prepare (sampleRate, getTotalNumInputChannels());
-    meters[outputMeterIndex].prepare (sampleRate, getTotalNumOutputChannels());
+    // In and out layouts match (isBusesLayoutSupported), so one description serves both meters.
+    const auto set = getBusCount (true) > 0 ? getChannelLayoutOfBus (true, 0)
+                                            : juce::AudioChannelSet::discreteChannels (getTotalNumOutputChannels());
+    const auto info = sm3::describeLayout (set);
+
+    meters[inputMeterIndex].prepare (sampleRate, getTotalNumInputChannels(), info.loudnessWeights.data());
+    meters[outputMeterIndex].prepare (sampleRate, getTotalNumOutputChannels(), info.loudnessWeights.data());
+
+    {
+        const std::scoped_lock lock (channelLayoutMutex);
+        channelLayout = info;
+    }
+    layoutGeneration.fetch_add (1, std::memory_order_release);
+    wasPlaying = false; // the first block that is playing counts as a playback start
+}
+
+sm3::ChannelLayoutInfo Simplemeter3AudioProcessor::getLayoutInfo() const
+{
+    const std::scoped_lock lock (channelLayoutMutex);
+    return channelLayout;
+}
+
+void Simplemeter3AudioProcessor::handleTransport() noexcept
+{
+    // Playback start = the host reports "playing" after it did not (or after prepareToPlay).
+    // Hosts without transport information never trigger it. Loop wraps and seeks while
+    // playing are not starts.
+    bool playing = false;
+    if (auto* playHead = getPlayHead())
+        if (const auto position = playHead->getPosition())
+            playing = position->getIsPlaying();
+
+    if (playing && ! wasPlaying)
+    {
+        const bool holds = resetHoldsOnPlayback.load (std::memory_order_relaxed);
+        const bool programme = resetLoudnessOnPlayback.load (std::memory_order_relaxed);
+        for (auto& meter : meters)
+        {
+            if (holds)
+                meter.resetHolds();
+            if (programme)
+                meter.resetLoudnessProgramme();
+        }
+    }
+    wasPlaying = playing;
 }
 
 void Simplemeter3AudioProcessor::releaseResources()
@@ -55,6 +98,8 @@ void Simplemeter3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
 
     for (int ch = numIn; ch < numOut; ++ch)
         buffer.clear (ch, 0, numSamples);
+
+    handleTransport(); // before measuring, so a reset applies from the first sample of playback
 
     meters[inputMeterIndex].process (buffer.getArrayOfReadPointers(), std::min (numIn, buffer.getNumChannels()), numSamples);
 
@@ -90,9 +135,18 @@ void Simplemeter3AudioProcessor::applyMeasurementSettings (const sm3::state::Met
 {
     for (auto& meter : meters)
     {
-        meter.setWindowMs (s.rmsWindowMs);
-        meter.setMode (s.rmsMode);
+        auto& level = meter.getLevel();
+        level.setWindowMs (s.rmsWindowMs);
+        level.setMode (s.rmsMode);
+        level.setHistory (s.rmsHistory);
+        meter.setMonoAsDualMono (s.monoAsDualMono);
     }
+    meters[inputMeterIndex].setTruePeakEnabled (s.truePeakInput);
+    meters[outputMeterIndex].setTruePeakEnabled (s.truePeakOutput);
+    meters[inputMeterIndex].setLoudnessEnabled (s.loudnessInput);
+    meters[outputMeterIndex].setLoudnessEnabled (s.loudnessOutput);
+    resetHoldsOnPlayback.store (s.resetHoldsOnPlayback, std::memory_order_relaxed);
+    resetLoudnessOnPlayback.store (s.resetLoudnessOnPlayback, std::memory_order_relaxed);
 }
 
 juce::String Simplemeter3AudioProcessor::getGuiLayout() const

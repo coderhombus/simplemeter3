@@ -2,17 +2,22 @@
 
 #include <JuceHeader.h>
 
-#include "dsp/LevelMeter.h"
+#include "ChannelLayout.h"
+#include "dsp/MeterEngine.h"
 #include "state/MeterSettings.h"
 
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <mutex>
 
-/** Editor-thread-only state that should survive closing and reopening the editor. */
+/** Editor-thread-only state that should survive closing and reopening the editor:
+    the summary "max" readouts (infinite hold until reset). */
 struct MeterHoldState
 {
     float maxPeakDb = sm3::dsp::kFloorDb;
     float maxRmsDb  = sm3::dsp::kFloorDb;
+    std::uint32_t seenResetGeneration = 0; ///< last MeterEngine reset generation applied
 };
 
 class Simplemeter3AudioProcessor : public juce::AudioProcessor
@@ -55,7 +60,12 @@ public:
 
     enum MeterIndex { inputMeterIndex = 0, outputMeterIndex = 1, numMeters = 2 };
 
-    sm3::dsp::LevelMeter& getMeter (int index) noexcept { return meters[static_cast<size_t> (index)]; }
+    sm3::dsp::MeterEngine& getMeter (int index) noexcept { return meters[static_cast<size_t> (index)]; }
+
+    /** Channel names / loudness weights of the current layout (updated in prepareToPlay).
+        getLayoutGeneration() changes whenever it does, so the editor can copy it only then. */
+    sm3::ChannelLayoutInfo getLayoutInfo() const;
+    std::uint32_t getLayoutGeneration() const noexcept { return layoutGeneration.load (std::memory_order_acquire); }
     MeterHoldState& getHoldState (int index) noexcept { return holdStates[static_cast<size_t> (index)]; }
 
     sm3::state::MeterSettings getSettings() const;
@@ -84,7 +94,9 @@ public:
 private:
     void applyMeasurementSettings (const sm3::state::MeterSettings& s) noexcept;
 
-    std::array<sm3::dsp::LevelMeter, numMeters> meters;
+    void handleTransport() noexcept;
+
+    std::array<sm3::dsp::MeterEngine, numMeters> meters;
     std::array<MeterHoldState, numMeters> holdStates {}; // editor render thread only
 
     mutable std::mutex settingsMutex;
@@ -92,6 +104,14 @@ private:
 
     mutable std::mutex layoutMutex;
     juce::String guiLayout;
+
+    mutable std::mutex channelLayoutMutex; // prepareToPlay writes, the editor reads
+    sm3::ChannelLayoutInfo channelLayout;
+    std::atomic<std::uint32_t> layoutGeneration { 0 };
+
+    // Playback reset (audio thread reads; settings write)
+    std::atomic<bool> resetHoldsOnPlayback { false }, resetLoudnessOnPlayback { false };
+    bool wasPlaying = false; // audio thread
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Simplemeter3AudioProcessor)
 };

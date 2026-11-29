@@ -168,6 +168,19 @@ TEST_CASE ("MeterSettings: round trip")
     s.allowKeyboardInput = false;
     s.editorWidth = 1000;
     s.editorHeight = 700;
+    s.rmsHistory = sm3::dsp::RmsHistory::Millisecond;
+    s.truePeakInput = true; s.truePeakOutput = false;
+    s.loudnessInput = true; s.loudnessOutput = false;
+    s.monoAsDualMono = true;
+    s.showPeakReadout = false; s.showRmsReadout = false; s.showMomentary = false; s.showShortTerm = false;
+    s.showIntegrated = false; s.showRange = true; s.showLoudnessMax = true;
+    s.perChannelReadouts = false; s.showChannelLabels = true;
+    s.loudnessBar = sm3::state::LoudnessBar::ShortTerm;
+    s.holdSeconds = MeterSettings::kHoldInfinite; s.independentHolds = true;
+    s.holdPeak = false; s.holdRms = true; s.holdLoudness = false;
+    s.holdPeakSeconds = 0.5f; s.holdRmsSeconds = 10.0f; s.holdLoudnessSeconds = MeterSettings::kHoldInfinite;
+    s.resetHoldsOnPlayback = true; s.resetLoudnessOnPlayback = true;
+    s.frameRateCap = 30;
     CHECK (roundTrip (s) == s);
     CHECK (roundTrip (MeterSettings {}) == MeterSettings {});
 }
@@ -201,6 +214,37 @@ TEST_CASE ("MeterSettings: missing, invalid and out-of-range values")
     CHECK (s.editorWidth == MeterSettings {}.editorWidth); // absurd value ignored
     CHECK (s.editorHeight == MeterSettings::kMinEditorHeight);
     CHECK (s == s.sanitised());
+}
+
+TEST_CASE ("MeterSettings: defaults, hold times and new options")
+{
+    const MeterSettings d;
+    CHECK (! d.resetLoudnessOnPlayback);   // integrated loudness is never cleared by default
+    CHECK (! d.showChannelLabels);
+    CHECK (d.truePeakOutput && ! d.truePeakInput);
+    CHECK (d.loudnessOutput && ! d.loudnessInput);
+    CHECK (d.peakHold() == 2.0f && d.rmsHold() == 0.0f && d.loudnessHold() == 2.0f);
+
+    MeterSettings s;
+    s.independentHolds = true;
+    s.holdPeakSeconds = 5.0f;
+    CHECK (s.peakHold() == 5.0f);
+    s.independentHolds = false;
+    CHECK (s.peakHold() == 2.0f); // the master time applies again
+
+    CHECK (MeterSettings::nearestHold (2.4f) == 2.0f);
+    CHECK (MeterSettings::nearestHold (7.0f) == 5.0f || MeterSettings::nearestHold (7.0f) == 10.0f);
+    CHECK (MeterSettings::nearestHold (-3.0f) == MeterSettings::kHoldInfinite);
+    CHECK (MeterSettings::nearestHold (std::numeric_limits<float>::quiet_NaN()) == 2.0f);
+
+    std::map<std::string, double, std::less<>> kv { { "frameRateCap", 45.0 }, { "loudnessBar", 9.0 }, { "rmsHistory", 3.0 } };
+    auto loaded = MeterSettings::fromKeyValues ([&] (std::string_view key) -> std::optional<double> {
+        if (auto it = kv.find (key); it != kv.end()) return it->second;
+        return std::nullopt;
+    });
+    CHECK (loaded.frameRateCap == 0);
+    CHECK (loaded.loudnessBar == sm3::state::LoudnessBar::Off);
+    CHECK (loaded.rmsHistory == sm3::dsp::RmsHistory::Exact);
 }
 
 namespace
@@ -278,4 +322,35 @@ TEST_CASE ("MeterScale: all step labels shown when there is room; 0 dB preferred
             zeroLabelled = ! t.label.empty();
     CHECK (zeroLabelled);
     CHECK (layoutTicks (r, 6.0f, 0.0f, 14.0f).empty());
+}
+
+TEST_CASE ("MeterScale: hold indicator timing is frame-rate independent; infinite hold; reset")
+{
+    for (double fps : { 24.0, 30.0, 60.0, 144.0, 240.0 })
+    {
+        HoldIndicator h;
+        const float dt = static_cast<float> (1.0 / fps);
+        h.step (-6.0f, 2.0f, dt); // peak
+        double t = 0.0;
+        while (t + dt <= 1.999) { h.step (kFloorDb, 2.0f, dt); t += dt; }
+        CHECK (h.heldDb == -6.0f); // still held just before 2 s
+        // 1 s after the hold ends it has fallen by one second's release, at every frame rate.
+        const int frames = static_cast<int> (std::lround ((3.0 - t) * fps));
+        for (int i = 0; i < frames; ++i) h.step (kFloorDb, 2.0f, dt);
+        CHECK_NEAR (h.heldDb, -6.0 - PeakBallistics::kDefaultReleaseDbPerSecond * (t + frames / fps - 2.0), 0.05);
+    }
+
+    HoldIndicator inf;
+    inf.step (-3.0f, -1.0f, 0.01f);
+    for (int i = 0; i < 1000; ++i) inf.step (kFloorDb, -1.0f, 0.1f);
+    CHECK (inf.heldDb == -3.0f);
+    inf.step (-1.0f, -1.0f, 0.01f); // a higher value still replaces it
+    CHECK (inf.heldDb == -1.0f);
+    inf.reset();
+    CHECK (inf.heldDb == kFloorDb);
+
+    HoldIndicator follow; // never below the input while falling
+    follow.step (0.0f, 0.5f, 0.01f);
+    for (int i = 0; i < 300; ++i) follow.step (-10.0f, 0.5f, 0.01f);
+    CHECK (follow.heldDb == -10.0f);
 }

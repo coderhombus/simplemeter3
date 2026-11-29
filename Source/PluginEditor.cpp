@@ -10,25 +10,70 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <utility>
 
 namespace
 {
 constexpr float kFontSize = 16.0f * 0.9f; // logical pixels; ImGui rasterises at the framebuffer scale
-constexpr float kMeterWidth = 120.0f;
 constexpr float kRackBottomHeight = 120.0f;
 const ImVec2 kMainWindowMinSize { 364.0f, 280.0f }; // fits inside the editor's minimum size
 
-/** Tooltip for the last item, wrapped to a readable width. */
+/** Tooltip for the last item. Line breaks are written into the text (no automatic wrapping),
+    so each tooltip keeps the shape it was written with. */
 void itemTooltip (const char* text, ImGuiHoveredFlags delay = ImGuiHoveredFlags_DelayShort)
 {
     if (! ImGui::IsItemHovered (delay))
         return;
     ImGui::BeginTooltip();
-    ImGui::PushTextWrapPos (ImGui::GetFontSize() * 24.0f);
     ImGui::TextUnformatted (text);
-    ImGui::PopTextWrapPos();
     ImGui::EndTooltip();
+}
+
+/** A row of buttons acting as one selector (like radio buttons, but horizontal and compact).
+    Returns true when the selection changed. */
+bool buttonSelector (const char* label, int& selected, const char* const* options, int numOptions)
+{
+    bool changed = false;
+    ImGui::PushID (label);
+    ImGui::PushStyleVar (ImGuiStyleVar_ItemSpacing, ImVec2 (1.0f, ImGui::GetStyle().ItemSpacing.y));
+    for (int i = 0; i < numOptions; ++i)
+    {
+        if (i > 0)
+            ImGui::SameLine();
+        const bool isSelected = i == selected;
+        if (isSelected)
+            ImGui::PushStyleColor (ImGuiCol_Button, ImGui::GetStyleColorVec4 (ImGuiCol_ButtonActive));
+        ImGui::PushID (i);
+        if (ImGui::Button (options[i]) && ! isSelected)
+        {
+            selected = i;
+            changed = true;
+        }
+        ImGui::PopID();
+        if (isSelected)
+            ImGui::PopStyleColor();
+    }
+    ImGui::PopStyleVar();
+    ImGui::SameLine (0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::TextUnformatted (label, ImGui::FindRenderedTextEnd (label));
+    ImGui::PopID();
+    return changed;
+}
+
+/** Hold-time selector over MeterSettings::kHoldChoices. */
+bool holdSelector (const char* label, float& seconds)
+{
+    static constexpr const char* kLabels[] = { "0.5 s", "1 s", "2 s", "3 s", "5 s", "10 s", "Inf" };
+    static_assert (std::size (kLabels) == std::size (sm3::state::MeterSettings::kHoldChoices));
+    int index = 0;
+    for (int i = 0; i < static_cast<int> (std::size (kLabels)); ++i)
+        if (sm3::state::MeterSettings::kHoldChoices[i] == seconds)
+            index = i;
+    if (! buttonSelector (label, index, kLabels, static_cast<int> (std::size (kLabels))))
+        return false;
+    seconds = sm3::state::MeterSettings::kHoldChoices[index];
+    return true;
 }
 
 /** Sets the editor's ImGui and ImPlot contexts current on the calling thread for a scope. */
@@ -83,18 +128,21 @@ Simplemeter3AudioProcessorEditor::Simplemeter3AudioProcessorEditor (Simplemeter3
 
     // Holds-at-reopen: drop peaks that accumulated while the editor was closed.
     for (int i = 0; i < Simplemeter3AudioProcessor::numMeters; ++i)
+    {
+        auto& meter = p.getMeter (i);
         for (int ch = 0; ch < sm3::config::kMaxChannels; ++ch)
-            p.getMeter (i).takePeak (ch);
+        {
+            meter.getLevel().takePeak (ch);
+            meter.takeTruePeak (ch);
+        }
+        meter.takeMomentaryPeak();
+        meter.takeShortTermPeak();
+    }
+    frameRateCap.store (settings.frameRateCap, std::memory_order_relaxed);
 
     setOpaque (false); // nothing is painted by JUCE; the GL renderer fills the component
     setWantsKeyboardFocus (settings.allowKeyboardInput);
     setResizable (true, true);
-    // JUCE's resize grip is a child component: it is only drawn while component painting is on
-    // (during resizes), which would make it flash. Keep it working but invisible, as it was
-    // before resizes switched painting on.
-    for (auto* child : getChildren())
-        if (dynamic_cast<juce::ResizableCornerComponent*> (child) != nullptr)
-            child->setAlpha (0.0f);
 
     // Optional frame log for diagnosing resize behaviour in a host:
     //   SM3_FRAME_LOG=/tmp/sm3-frames.log /Applications/REAPER.app/Contents/MacOS/REAPER
@@ -103,6 +151,12 @@ Simplemeter3AudioProcessorEditor::Simplemeter3AudioProcessorEditor (Simplemeter3
     setResizeLimits (sm3::state::MeterSettings::kMinEditorWidth, sm3::state::MeterSettings::kMinEditorHeight,
                      sm3::state::MeterSettings::kMaxEditorSize, sm3::state::MeterSettings::kMaxEditorSize);
     setSize (settings.editorWidth, settings.editorHeight);
+    // JUCE's resize grip is a child component, drawn by component painting on top of ImGui
+    // (setResizeLimits() re-creates it, so this comes after it).
+    // Keep it working but invisible, as in the original UI.
+    for (auto* child : getChildren())
+        if (dynamic_cast<juce::ResizableCornerComponent*> (child) != nullptr)
+            child->setAlpha (0.0f);
 
    #if JUCE_MAJOR_VERSION >= 9
     glContext.setPreferredVersion ({ 3, 2 });
@@ -114,16 +168,18 @@ Simplemeter3AudioProcessorEditor::Simplemeter3AudioProcessorEditor (Simplemeter3
     // Repaint scheduling. Measured against JUCE 8.0.11's OpenGLContext (see onVBlank(), resized()):
     // - Continuous repainting off: on macOS the display link would render on the GL thread every
     //   vsync, and with component painting each of those frames takes the MessageManager lock
-    //   (the original resize freeze). Frames are requested from a vblank callback instead.
-    // - Component painting off normally (no per-frame MessageManager lock), but ON while the
-    //   window is being resized. On macOS JUCE draws each resize step synchronously on the main
+    //   (the original resize freeze). Frames are requested from a vblank callback instead, which
+    //   pauses while the window is being resized.
+    // - Component painting on. On macOS JUCE draws each resize step synchronously on the main
     //   thread (handleResize), but every step also wakes the render thread before the native view
     //   has been updated. Only with component painting does a render-thread frame wait for the
     //   MessageManager lock (taken before the GL context lock), which keeps it from drawing a
     //   frame for the old surface in the middle of the resize: that frame was the jitter.
-    // The initial setSize() above counts as a resize, so painting starts on and is switched off
-    // by onVBlank() once the window has settled.
-    glContext.setComponentPaintingEnabled (resizeSyncActive);
+    //   JUCE only allows this setting before attachTo() (switching it while attached races the
+    //   render thread: it reads the flag twice per frame), so it stays on. Cost: each frame holds
+    //   the MessageManager lock while it renders (about a millisecond), and the editor's
+    //   (transparent, unpainted) component image is composited on top.
+    glContext.setComponentPaintingEnabled (true);
     glContext.setContinuousRepainting (false); // must be set before attachTo(): on macOS changing it re-attaches
     glContext.setSwapInterval (1);
     glContext.attachTo (*this);
@@ -147,11 +203,20 @@ void Simplemeter3AudioProcessorEditor::onVBlank()
     if (now - lastResizeMs < kResizeSettleMs)
         return; // live resize: frames come from JUCE's resize rendering only
 
-    if (resizeSyncActive)
+    if (std::exchange (resizeActive, false))
+        logFrameEvent ("resize settled");
+
+    // Optional frame-rate cap. Measurements don't depend on it (the audio thread keeps maxima
+    // between frames, and ballistics/holds are time-based); it only saves GPU/CPU. Frames are
+    // due on a fixed schedule, so the average rate matches the cap even when vblanks are not an
+    // exact multiple of it; the 2 ms tolerance absorbs vblank jitter (a 60 fps cap on a 60 Hz
+    // display draws every vblank).
+    if (const int cap = frameRateCap.load (std::memory_order_relaxed); cap > 0)
     {
-        resizeSyncActive = false;
-        glContext.setComponentPaintingEnabled (false);
-        logFrameEvent ("resize settled: component painting off");
+        const double period = 1000.0 / cap;
+        if (now + 2.0 < nextFrameDueMs)
+            return;
+        nextFrameDueMs = now - nextFrameDueMs > period ? now + period : nextFrameDueMs + period;
     }
 
     glContext.triggerRepaint();
@@ -163,12 +228,8 @@ void Simplemeter3AudioProcessorEditor::resized()
     componentWidth.store (getWidth(), std::memory_order_relaxed);
     componentHeight.store (getHeight(), std::memory_order_relaxed);
 
-    if (! resizeSyncActive)
-    {
-        resizeSyncActive = true;
-        glContext.setComponentPaintingEnabled (true);
-        logFrameEvent ("resize started: component painting on");
-    }
+    if (! std::exchange (resizeActive, true))
+        logFrameEvent ("resize started");
     logFrameEvent ("resized");
 
     const int w = getWidth(), h = getHeight();
@@ -237,6 +298,7 @@ void Simplemeter3AudioProcessorEditor::renderOpenGL()
     ImGui_ImplOpenGL3_RenderDrawData (ImGui::GetDrawData());
 
     input->endFrame (settings.allowKeyboardInput);
+    frameRateCap.store (settings.frameRateCap, std::memory_order_relaxed);
 
     if (settingsChanged)
     {
@@ -284,17 +346,33 @@ void Simplemeter3AudioProcessorEditor::drawImGui (sm3::state::MeterSettings& set
         drawMenuBar (settings, settingsChanged);
         drawMeterSettingsDialog (settings, settingsChanged);
 
+        // The channel layout (names) changes only in prepareToPlay; copy it when it does.
+        if (const auto generation = audioProcessor.getLayoutGeneration(); generation != seenLayoutGeneration)
+        {
+            seenLayoutGeneration = generation;
+            const auto layout = audioProcessor.getLayoutInfo();
+            inputView.setLayout (layout);
+            outputView.setLayout (layout);
+        }
+
+        auto& inputMeter = audioProcessor.getMeter (Simplemeter3AudioProcessor::inputMeterIndex);
+        auto& outputMeter = audioProcessor.getMeter (Simplemeter3AudioProcessor::outputMeterIndex);
+        const bool barSetting = settings.loudnessBar != sm3::state::LoudnessBar::Off;
+
         const ImVec2 avail = ImGui::GetContentRegionAvail();
         const ImVec2 framePadding = ImGui::GetStyle().FramePadding;
         const float meterHeight = std::max (1.0f, avail.y - (kRackBottomHeight + framePadding.y));
-        const float centreWidth = std::max (1.0f, avail.x - kMeterWidth * 2.0f - 4.0f * framePadding.x);
+        // Each meter is as wide as its channels need, but the two never take more than the window.
+        const float maxMeterWidth = std::max (1.0f, (avail.x - 4.0f * framePadding.x) * 0.5f);
+        const float inputWidth = std::min (maxMeterWidth, MeterView::preferredWidth (inputMeter.getNumChannels(), barSetting && inputMeter.isLoudnessActive()));
+        const float outputWidth = std::min (maxMeterWidth, MeterView::preferredWidth (outputMeter.getNumChannels(), barSetting && outputMeter.isLoudnessActive()));
+        const float centreWidth = std::max (1.0f, avail.x - inputWidth - outputWidth - 4.0f * framePadding.x);
         const ImGuiWindowFlags childFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar;
         const float dt = ImGui::GetIO().DeltaTime;
 
         // BeginChild/EndChild must always be paired, whatever BeginChild returns.
-        if (ImGui::BeginChild ("Child Window Left", ImVec2 (kMeterWidth, meterHeight), ImGuiChildFlags_Borders, childFlags | ImGuiWindowFlags_NoResize))
-            inputView.draw (audioProcessor.getMeter (Simplemeter3AudioProcessor::inputMeterIndex),
-                            audioProcessor.getHoldState (Simplemeter3AudioProcessor::inputMeterIndex), settings, dt);
+        if (ImGui::BeginChild ("Child Window Left", ImVec2 (inputWidth, meterHeight), ImGuiChildFlags_Borders, childFlags | ImGuiWindowFlags_NoResize))
+            inputView.draw (inputMeter, audioProcessor.getHoldState (Simplemeter3AudioProcessor::inputMeterIndex), settings, dt);
         ImGui::EndChild();
 
         ImGui::SameLine();
@@ -302,9 +380,8 @@ void Simplemeter3AudioProcessorEditor::drawImGui (sm3::state::MeterSettings& set
         ImGui::EndChild();
 
         ImGui::SameLine();
-        if (ImGui::BeginChild ("Child Window Right", ImVec2 (kMeterWidth, meterHeight), ImGuiChildFlags_Borders, childFlags | ImGuiWindowFlags_NoResize))
-            outputView.draw (audioProcessor.getMeter (Simplemeter3AudioProcessor::outputMeterIndex),
-                             audioProcessor.getHoldState (Simplemeter3AudioProcessor::outputMeterIndex), settings, dt);
+        if (ImGui::BeginChild ("Child Window Right", ImVec2 (outputWidth, meterHeight), ImGuiChildFlags_Borders, childFlags | ImGuiWindowFlags_NoResize))
+            outputView.draw (outputMeter, audioProcessor.getHoldState (Simplemeter3AudioProcessor::outputMeterIndex), settings, dt);
         ImGui::EndChild();
 
         ImGui::BeginChild ("Child Window Bottom", ImVec2 (0, kRackBottomHeight), ImGuiChildFlags_Borders);
@@ -312,6 +389,19 @@ void Simplemeter3AudioProcessorEditor::drawImGui (sm3::state::MeterSettings& set
     }
     ImGui::End(); // always paired with Begin
     ImGui::PopStyleVar();
+}
+
+
+void Simplemeter3AudioProcessorEditor::resetAllHolds()
+{
+    inputView.resetHolds (audioProcessor.getHoldState (Simplemeter3AudioProcessor::inputMeterIndex));
+    outputView.resetHolds (audioProcessor.getHoldState (Simplemeter3AudioProcessor::outputMeterIndex));
+}
+
+void Simplemeter3AudioProcessorEditor::resetAllLoudness()
+{
+    for (int i = 0; i < Simplemeter3AudioProcessor::numMeters; ++i)
+        audioProcessor.getMeter (i).requestLoudnessReset();
 }
 
 void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& settings, bool& settingsChanged)
@@ -326,7 +416,18 @@ void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& s
         // "..." = opens a dialog (the dialog itself is drawn by drawMeterSettingsDialog()).
         if (ImGui::MenuItem ("Meters..."))
             meterSettingsRequested = true;
-        tooltip ("Measurement and scale settings for both meters");
+        tooltip ("Measurement, readout, hold and scale settings\nfor both meters");
+
+        ImGui::Separator();
+
+        if (ImGui::MenuItem ("Reset Holds"))
+            resetAllHolds();
+        tooltip ("Clears the hold indicators and the peak/RMS maxima\n(same as clicking a meter)");
+
+        const bool anyLoudness = audioProcessor.getMeter (0).isLoudnessActive() || audioProcessor.getMeter (1).isLoudnessActive();
+        if (ImGui::MenuItem ("Reset Loudness", nullptr, false, anyLoudness))
+            resetAllLoudness();
+        tooltip ("Starts a new loudness measurement: clears integrated loudness,\nloudness range and the momentary/short-term maxima");
 
         ImGui::Separator();
 
@@ -335,15 +436,19 @@ void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& s
         tooltip ("Shows the docking tab button (top-left corner)");
         settingsChanged |= ImGui::Checkbox ("Allow Keyboard Input", &settings.allowKeyboardInput);
        #if JUCE_MAC
-        tooltip ("Lets the plugin window take keyboard focus, so you can type values (Cmd+click a slider). "
-                 "Keys are only used while a value is being typed; otherwise they go to the host.\n\n"
-                 "REAPER keeps Cmd+C/V, Space and Return for itself unless \"Send all keyboard input to plug-in\" "
-                 "is enabled in the FX window menu. Right-click a slider to copy/paste without it.");
+        tooltip ("Lets the plugin window take keyboard focus, so you can type values\n"
+                 "(Cmd+click a slider). Keys are only used while a value is being typed;\n"
+                 "otherwise they go to the host.\n\n"
+                 "REAPER keeps Cmd+C/V, Space and Return for itself unless\n"
+                 "\"Send all keyboard input to plug-in\" is enabled in the FX window menu.\n"
+                 "Right-click a slider to copy/paste without it.");
        #else
-        tooltip ("Lets the plugin window take keyboard focus, so you can type values (Ctrl+click a slider). "
-                 "Keys are only used while a value is being typed; otherwise they go to the host.\n\n"
-                 "REAPER keeps Ctrl+C/V, Space and Return for itself unless \"Send all keyboard input to plug-in\" "
-                 "is enabled in the FX window menu. Right-click a slider to copy/paste without it.");
+        tooltip ("Lets the plugin window take keyboard focus, so you can type values\n"
+                 "(Ctrl+click a slider). Keys are only used while a value is being typed;\n"
+                 "otherwise they go to the host.\n\n"
+                 "REAPER keeps Ctrl+C/V, Space and Return for itself unless\n"
+                 "\"Send all keyboard input to plug-in\" is enabled in the FX window menu.\n"
+                 "Right-click a slider to copy/paste without it.");
        #endif
 
         ImGui::EndMenu();
@@ -371,7 +476,8 @@ void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& s
                     ImGui::TableSetColumnIndex (1);
                     ImGui::TextUnformatted (effect);
                 };
-                row ("Click meter", "Reset peak and RMS holds");
+                row ("Click meter", "Reset holds and peak/RMS maxima");
+                row ("Right-click meter", "Reset holds / reset loudness");
                 row (typeValue, "Type a value");
                 row ("Enter / Esc", "Apply / cancel a typed value");
                 row (copyPaste, "Copy / paste a typed value");
@@ -379,9 +485,9 @@ void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& s
                 ImGui::EndTable();
             }
             ImGui::Spacing();
-            ImGui::PushTextWrapPos (ImGui::GetFontSize() * 26.0f);
-            ImGui::TextDisabled ("Some hosts keep %s for themselves (REAPER: enable \"Send all keyboard input to plug-in\" in the FX window menu). The right-click menu always works.", copyPaste);
-            ImGui::PopTextWrapPos();
+            ImGui::TextDisabled ("Some hosts keep %s for themselves\n"
+                                 "(REAPER: enable \"Send all keyboard input to plug-in\"\n"
+                                 "in the FX window menu). The right-click menu always works.", copyPaste);
             ImGui::EndMenu();
         }
 
@@ -397,6 +503,7 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
 {
     using sm3::dsp::LevelMeter;
     using sm3::dsp::MeterRange;
+    using sm3::state::MeterSettings;
     const ImGuiSliderFlags sliderFlags = ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoRoundToFormat;
     constexpr const char* kDialogName = "Meter Settings";
 
@@ -418,6 +525,12 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
     ImGui::Separator();
 
     auto tooltip = [] (const char* text) { itemTooltip (text); };
+    auto checkbox = [&settingsChanged, &tooltip] (const char* label, bool& value, const char* tip)
+    {
+        settingsChanged |= ImGui::Checkbox (label, &value);
+        if (tip != nullptr)
+            tooltip (tip);
+    };
 
     // Right-click menu for a value: Copy / Paste / Reset. Works with the mouse only, so it does
     // not depend on the host passing Cmd/Ctrl+C/V to the plugin.
@@ -457,55 +570,224 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
         ImGui::EndPopup();
     };
 
-    const sm3::state::MeterSettings defaults;
+    const MeterSettings defaults;
     ImGui::PushItemWidth (ImGui::GetFontSize() * 14.0f);
 
-    ImGui::SeparatorText ("Measurement");
-
-    static constexpr const char* kModes[] = { "Sliding window", "Exponential" };
-    int mode = static_cast<int> (settings.rmsMode);
-    if (ImGui::Combo ("RMS Mode", &mode, kModes, IM_ARRAYSIZE (kModes)))
+    if (ImGui::BeginTabBar ("##meterSettingsTabs"))
     {
-        settings.rmsMode = static_cast<sm3::dsp::RmsMode> (mode);
-        settingsChanged = true;
+        //======================================================================================
+        if (ImGui::BeginTabItem ("Measurement"))
+        {
+            ImGui::SeparatorText ("RMS");
+
+            static constexpr const char* kModes[] = { "Sliding window", "Exponential" };
+            int mode = static_cast<int> (settings.rmsMode);
+            if (buttonSelector ("Mode", mode, kModes, IM_ARRAYSIZE (kModes)))
+            {
+                settings.rmsMode = static_cast<sm3::dsp::RmsMode> (mode);
+                settingsChanged = true;
+            }
+            tooltip ("Sliding window: the true RMS of the last window length of audio.\n"
+                     "Exponential: a smoothed (one-pole) RMS; the window length is the\n"
+                     "time constant. Uses no history, decays smoothly, but older audio\n"
+                     "never fully drops out and transients read lower.");
+
+            settingsChanged |= ImGui::SliderFloat ("Window", &settings.rmsWindowMs, LevelMeter::kMinWindowMs,
+                                                   LevelMeter::kMaxWindowMs, "%.1f ms", sliderFlags | ImGuiSliderFlags_Logarithmic);
+            valueMenu ("##rmsWindowMenu", settings.rmsWindowMs, LevelMeter::kMinWindowMs, LevelMeter::kMaxWindowMs, defaults.rmsWindowMs, "%.1f");
+            tooltip ("RMS integration time");
+
+            if (settings.rmsMode == sm3::dsp::RmsMode::SlidingWindow)
+            {
+                static constexpr const char* kHistories[] = { "Exact", "1 ms blocks" };
+                int history = static_cast<int> (settings.rmsHistory);
+                if (buttonSelector ("History", history, kHistories, IM_ARRAYSIZE (kHistories)))
+                {
+                    settings.rmsHistory = static_cast<sm3::dsp::RmsHistory> (history);
+                    settingsChanged = true;
+                }
+                tooltip ("Exact: keeps every sample of the window (sample-accurate window).\n"
+                         "1 ms blocks: keeps 1 ms sums; the window is a whole number of\n"
+                         "milliseconds and moves in 1 ms steps. Much less memory, same\n"
+                         "result for steady signals.");
+
+                const bool exactMissing = settings.rmsHistory == sm3::dsp::RmsHistory::Exact
+                    && (! audioProcessor.getMeter (0).getLevel().isExactHistoryAvailable()
+                        || ! audioProcessor.getMeter (1).getLevel().isExactHistoryAvailable());
+                if (exactMissing)
+                    ImGui::TextDisabled ("Too many channels at this sample rate for an exact\n"
+                                         "history: using 1 ms blocks.");
+            }
+
+            ImGui::SeparatorText ("True Peak and Loudness");
+            if (ImGui::BeginTable ("##perMeter", 3, ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex (1); ImGui::TextUnformatted ("Input");
+                ImGui::TableSetColumnIndex (2); ImGui::TextUnformatted ("Output");
+
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex (0); ImGui::TextUnformatted ("True peak");
+                tooltip ("4x oversampled peak (ITU-R BS.1770), in dBTP.\n"
+                         "Replaces the sample peak in the bars and readouts.");
+                ImGui::TableSetColumnIndex (1); checkbox ("##tpIn", settings.truePeakInput, nullptr);
+                ImGui::TableSetColumnIndex (2); checkbox ("##tpOut", settings.truePeakOutput, nullptr);
+
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex (0); ImGui::TextUnformatted ("Loudness (LUFS)");
+                tooltip ("Momentary, short-term and integrated loudness and loudness range\n"
+                         "(ITU-R BS.1770 / EBU R128).");
+                ImGui::TableSetColumnIndex (1); checkbox ("##lufsIn", settings.loudnessInput, nullptr);
+                ImGui::TableSetColumnIndex (2); checkbox ("##lufsOut", settings.loudnessOutput, nullptr);
+                ImGui::EndTable();
+            }
+
+            checkbox ("Mono as dual mono", settings.monoAsDualMono,
+                      "Measures a mono signal as if it were played on two speakers\n"
+                      "(+3 dB, EBU Tech 3341 / 3343). Off: BS.1770 as written\n"
+                      "(one channel, weight 1).");
+            ImGui::EndTabItem();
+        }
+
+        //======================================================================================
+        if (ImGui::BeginTabItem ("Readouts"))
+        {
+            ImGui::SeparatorText ("Level");
+            checkbox ("Peak", settings.showPeakReadout, "Highest peak since the last reset (dBTP when true peak is on)");
+            checkbox ("RMS", settings.showRmsReadout, "Highest RMS since the last reset");
+            checkbox ("Per-channel values", settings.perChannelReadouts,
+                      "Current peak and RMS under each channel bar,\nwhen the bars are wide enough for the text");
+
+            ImGui::SeparatorText ("Loudness");
+            checkbox ("Momentary (M)", settings.showMomentary, "400 ms loudness");
+            checkbox ("Short-term (S)", settings.showShortTerm, "3 s loudness");
+            checkbox ("Integrated (I)", settings.showIntegrated, "Gated loudness since the last loudness reset");
+            checkbox ("Loudness range (LRA)", settings.showRange,
+                      "Spread of short-term loudness since the last loudness reset\n(EBU Tech 3342), in LU");
+            checkbox ("Show maximum", settings.showLoudnessMax,
+                      "Adds the highest momentary / short-term value since the last\nloudness reset, in brackets");
+
+            static constexpr const char* kBars[] = { "Off", "Momentary", "Short-term" };
+            int bar = static_cast<int> (settings.loudnessBar);
+            if (buttonSelector ("Loudness bar", bar, kBars, IM_ARRAYSIZE (kBars)))
+            {
+                settings.loudnessBar = static_cast<sm3::state::LoudnessBar> (bar);
+                settingsChanged = true;
+            }
+            tooltip ("Extra bar next to the channels, on the same dB scale\n(LUFS values read as dB).");
+
+            ImGui::SeparatorText ("Channels");
+            checkbox ("Channel labels", settings.showChannelLabels,
+                      "Channel names under the bars (L, R, C, Lfe, Ls, ...),\nwhen they fit");
+            ImGui::EndTabItem();
+        }
+
+        //======================================================================================
+        if (ImGui::BeginTabItem ("Holds"))
+        {
+            ImGui::SeparatorText ("Hold indicators");
+            checkbox ("Peak", settings.holdPeak, "Line at the recent peak");
+            ImGui::SameLine();
+            checkbox ("RMS", settings.holdRms, "Line at the recent RMS");
+            ImGui::SameLine();
+            checkbox ("Loudness bar", settings.holdLoudness, "Line at the recent loudness bar maximum");
+
+            if (! settings.independentHolds)
+            {
+                settingsChanged |= holdSelector ("Hold time", settings.holdSeconds);
+                tooltip ("How long a hold line stays before it falls.\nInf: until reset (click the meter).");
+            }
+
+            if (ImGui::Checkbox ("Independent hold times", &settings.independentHolds))
+            {
+                settingsChanged = true;
+                if (settings.independentHolds) // start from the master time
+                    settings.holdPeakSeconds = settings.holdRmsSeconds = settings.holdLoudnessSeconds = settings.holdSeconds;
+            }
+            tooltip ("One hold time per measurement instead of one for all");
+
+            if (settings.independentHolds)
+            {
+                if (ImGui::CollapsingHeader ("Peak hold", ImGuiTreeNodeFlags_DefaultOpen))
+                    settingsChanged |= holdSelector ("##peakHold", settings.holdPeakSeconds);
+                if (ImGui::CollapsingHeader ("RMS hold", ImGuiTreeNodeFlags_DefaultOpen))
+                    settingsChanged |= holdSelector ("##rmsHold", settings.holdRmsSeconds);
+                if (ImGui::CollapsingHeader ("Loudness hold", ImGuiTreeNodeFlags_DefaultOpen))
+                    settingsChanged |= holdSelector ("##loudnessHold", settings.holdLoudnessSeconds);
+            }
+            ImGui::EndTabItem();
+        }
+
+        //======================================================================================
+        if (ImGui::BeginTabItem ("Playback"))
+        {
+            ImGui::SeparatorText ("When playback starts");
+            checkbox ("Reset holds", settings.resetHoldsOnPlayback,
+                      "Clears holds and peak/RMS maxima each time the host starts playing");
+            checkbox ("Reset loudness", settings.resetLoudnessOnPlayback,
+                      "Starts a new integrated loudness / LRA measurement each time\n"
+                      "the host starts playing. Off: integrate until reset by hand.");
+            ImGui::Spacing();
+            if (ImGui::Button ("Reset Loudness Now"))
+                resetAllLoudness();
+            ImGui::EndTabItem();
+        }
+
+        //======================================================================================
+        if (ImGui::BeginTabItem ("Scale"))
+        {
+            // Min/max can't cross: each slider is bounded by the other.
+            const float minLimit = settings.range.maxDb - MeterRange::kMinSpanDb;
+            settingsChanged |= ImGui::SliderFloat ("Minimum", &settings.range.minDb, MeterRange::kLowestMinDb, minLimit, "%.1f dB", sliderFlags);
+            valueMenu ("##minMenu", settings.range.minDb, MeterRange::kLowestMinDb, minLimit, std::min (defaults.range.minDb, minLimit), "%.1f");
+            tooltip ("Bottom of the meter scale");
+
+            const float maxLimit = settings.range.minDb + MeterRange::kMinSpanDb;
+            settingsChanged |= ImGui::SliderFloat ("Maximum", &settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
+            valueMenu ("##maxMenu", settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, std::max (defaults.range.maxDb, maxLimit), "%.1f");
+            tooltip ("Top of the meter scale");
+
+            settingsChanged |= ImGui::SliderFloat ("Skew", &settings.range.skew, MeterRange::kMinSkew,
+                                                   MeterRange::kMaxSkew, "%.2f", sliderFlags | ImGuiSliderFlags_Logarithmic);
+            valueMenu ("##skewMenu", settings.range.skew, MeterRange::kMinSkew, MeterRange::kMaxSkew, defaults.range.skew, "%.2f");
+            tooltip ("Scale non-linearity. 1 = linear in dB;\nabove 1 gives more room to loud levels, below 1 to quiet ones.");
+
+            int tickStep = static_cast<int> (settings.tickStepDb);
+            if (ImGui::SliderInt ("Tick Step", &tickStep, 1, 12, "%d dB", sliderFlags))
+            {
+                settings.tickStepDb = static_cast<float> (tickStep);
+                settingsChanged = true;
+            }
+            valueMenu ("##tickMenu", settings.tickStepDb, 1.0f, 12.0f, defaults.tickStepDb, "%.0f");
+            tooltip ("Interval of the scale ticks and labels.\n"
+                     "Where the scale is compressed, labels that would overlap\nare left out; their ticks remain.");
+            settings.tickStepDb = std::round (settings.tickStepDb);
+
+            checkbox ("Show Scale Values", settings.showTickLabels, "Shows the dB values next to the scale");
+            ImGui::EndTabItem();
+        }
+
+        //======================================================================================
+        if (ImGui::BeginTabItem ("Display"))
+        {
+            static constexpr const char* kRates[] = { "Display", "30 fps", "60 fps" };
+            int rate = 0;
+            for (int i = 0; i < IM_ARRAYSIZE (kRates); ++i)
+                if (MeterSettings::kFrameRateChoices[i] == settings.frameRateCap)
+                    rate = i;
+            if (buttonSelector ("Frame rate", rate, kRates, IM_ARRAYSIZE (kRates)))
+            {
+                settings.frameRateCap = MeterSettings::kFrameRateChoices[rate];
+                settingsChanged = true;
+            }
+            tooltip ("Limits how often the meters are redrawn, to save CPU/GPU.\n"
+                     "Display: every screen refresh. Readings are not affected:\n"
+                     "peaks between frames are kept and holds are timed in seconds.");
+            ImGui::EndTabItem();
+        }
+
+        ImGui::EndTabBar();
     }
-    tooltip ("Sliding window: true RMS over the window length.\nExponential: the window length is the time constant.");
-
-    settingsChanged |= ImGui::SliderFloat ("RMS Window", &settings.rmsWindowMs, LevelMeter::kMinWindowMs,
-                                           LevelMeter::kMaxWindowMs, "%.1f ms", sliderFlags | ImGuiSliderFlags_Logarithmic);
-    valueMenu ("##rmsWindowMenu", settings.rmsWindowMs, LevelMeter::kMinWindowMs, LevelMeter::kMaxWindowMs, defaults.rmsWindowMs, "%.1f");
-    tooltip ("RMS integration time");
-
-    ImGui::SeparatorText ("Scale");
-
-    // Min/max can't cross: each slider is bounded by the other.
-    const float minLimit = settings.range.maxDb - MeterRange::kMinSpanDb;
-    settingsChanged |= ImGui::SliderFloat ("Minimum", &settings.range.minDb, MeterRange::kLowestMinDb, minLimit, "%.1f dB", sliderFlags);
-    valueMenu ("##minMenu", settings.range.minDb, MeterRange::kLowestMinDb, minLimit, std::min (defaults.range.minDb, minLimit), "%.1f");
-    tooltip ("Bottom of the meter scale");
-
-    const float maxLimit = settings.range.minDb + MeterRange::kMinSpanDb;
-    settingsChanged |= ImGui::SliderFloat ("Maximum", &settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, "%.1f dB", sliderFlags);
-    valueMenu ("##maxMenu", settings.range.maxDb, maxLimit, MeterRange::kHighestMaxDb, std::max (defaults.range.maxDb, maxLimit), "%.1f");
-    tooltip ("Top of the meter scale");
-
-    settingsChanged |= ImGui::SliderFloat ("Skew", &settings.range.skew, MeterRange::kMinSkew,
-                                           MeterRange::kMaxSkew, "%.2f", sliderFlags | ImGuiSliderFlags_Logarithmic);
-    valueMenu ("##skewMenu", settings.range.skew, MeterRange::kMinSkew, MeterRange::kMaxSkew, defaults.range.skew, "%.2f");
-    tooltip ("Scale non-linearity. 1 = linear in dB; above 1 gives more room to loud levels, below 1 to quiet ones.");
-
-    int tickStep = static_cast<int> (settings.tickStepDb);
-    if (ImGui::SliderInt ("Tick Step", &tickStep, 1, 12, "%d dB", sliderFlags))
-    {
-        settings.tickStepDb = static_cast<float> (tickStep);
-        settingsChanged = true;
-    }
-    valueMenu ("##tickMenu", settings.tickStepDb, 1.0f, 12.0f, defaults.tickStepDb, "%.0f");
-    tooltip ("Interval of the scale ticks and labels. Where the scale is compressed, labels that would overlap are left out; their ticks remain.");
-    settings.tickStepDb = std::round (settings.tickStepDb);
-
-    settingsChanged |= ImGui::Checkbox ("Show Scale Values", &settings.showTickLabels);
-    tooltip ("Shows the dB values next to the scale");
 
     ImGui::PopItemWidth();
     ImGui::Spacing();
@@ -513,13 +795,16 @@ void Simplemeter3AudioProcessorEditor::drawMeterSettingsDialog (sm3::state::Mete
 
     if (ImGui::Button ("Reset to Defaults"))
     {
-        settings.rmsMode = defaults.rmsMode;
-        settings.rmsWindowMs = defaults.rmsWindowMs;
-        settings.range = defaults.range;
-        settings.tickStepDb = defaults.tickStepDb;
-        settings.showTickLabels = defaults.showTickLabels;
+        // Everything in this dialog; editor preferences (menu items, size) are kept.
+        MeterSettings reset = defaults;
+        reset.autoHideTabBar = settings.autoHideTabBar;
+        reset.allowKeyboardInput = settings.allowKeyboardInput;
+        reset.editorWidth = settings.editorWidth;
+        reset.editorHeight = settings.editorHeight;
+        settings = reset;
         settingsChanged = true;
     }
+    tooltip ("Resets every setting in this dialog");
     ImGui::SameLine();
     // Escape closes the dialog unless it is cancelling a typed value or a context menu is open.
     if (ImGui::Button ("Close") || (ImGui::IsWindowFocused() && ! ImGui::IsAnyItemActive() && ImGui::IsKeyPressed (ImGuiKey_Escape, false)))

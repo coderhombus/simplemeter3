@@ -6,7 +6,7 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | # | Check | Expected |
 | --- | --- | --- |
 | 1 | Mono and stereo tracks; signal on one channel only | Bar count matches (M, or L/R); only that channel's bar moves |
-| 2 | Track with more than `kMaxChannels` (2) channels | Plugin offers mono/stereo only; first pair metered |
+| 2 | Track with 6 (5.1), 12 (7.1.4), 16 and 64 channels; then 66 | One bar per channel; meters widen up to half the window each; with Channel labels on, names match the host's layout (discrete: 1..N). Above 64 the plugin refuses the layout |
 | 3 | Change project sample rate, buffer size, channel pins with the editor open, while playing | No crash; RMS window (ms) unchanged |
 | 4 | Four instances with editors open; close two | Remaining editors respond to mouse and keyboard |
 | 5 | Open A and B; close only A's window; open B's Settings menu | Menu opens (regression for the old shared "backend active" flag) |
@@ -23,6 +23,11 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | 13 | Click anywhere on a meter (bars, scale, readouts) | Max holds and peak bars reset. With the Settings menu or Meter Settings dialog open, clicking the meter only closes them, without resetting |
 | 13b | Meter Settings open: click inside it; click elsewhere in the plugin; press Esc | Inside: stays open. Elsewhere: closes. Esc: closes (unless typing a value, where Esc cancels the value) |
 | 14 | Skew 10 and skew 0.5 with range -90..+30, tick steps 1/3/6/12, small and large editor sizes | Ticks and labels only at multiples of the tick step; labels never overlap (crowded ones are left out, their ticks remain) |
+| 16 | REAPER loudness: render a reference file (EBU 3341 cases from the EBU site) through the track; compare M/S/I/LRA with REAPER's own LUFS meter (JS: Loudness Meter) | Within 0.1 LU (I, M, S), 1 LU (LRA). True peak within 0.2 dB of REAPER's true-peak readout |
+| 17 | Playback: "Reset holds" on, "Reset loudness" off (default); stop/start, loop, seek while playing | Holds reset on each start only (not on loop wraps or seeks); integrated keeps accumulating. With "Reset loudness" on, integrated restarts on each start. Render (offline): resets once at the start |
+| 18 | Right-click a meter: Reset Holds / Reset Loudness; Settings menu: same items | Holds and maxima clear; Reset Loudness clears I, LRA and M/S maxima (bars keep moving) |
+| 19 | Frame rate 30 / 60 / Display (Meter Settings > Display) | Animation rate changes; peak readouts still catch single-sample impulses (check 8) at 30 fps |
+| 20 | Independent hold times: set peak 0.5 s, loudness Inf | Peak hold falls quickly; loudness hold line stays until clicked |
 | 15 | Retina: compare text edges with a zoomed screenshot; drag the window between a Retina and a non-Retina display | Text crisp at both; UI fills the window; clicks land where drawn |
 
 ## Diagnosing resize behaviour
@@ -33,5 +38,6 @@ Launch the host from a terminal with a frame log:
 
 Each frame logs the time (ms), the thread that drew it (`main` = JUCE's synchronous resize
 frame on macOS, `render` = render thread), the GL viewport and the component size; resize
-start/settle events are logged too. A frame whose viewport doesn't match the component size,
-or `render` frames between `resize started` and `resize settled`, point at stale frames.
+start/settle events are logged too. A frame whose viewport doesn't match the component size
+points at a stale frame. Component painting is always on (JUCE only allows setting it before
+the context is attached), so render-thread frames wait for the message thread during a resize.
