@@ -88,6 +88,10 @@ That means `DBG(...)` prints, `jassert` is active, and everything is built with
   Gram/Zed and Xcode. Without a debugger, start the app or DAW from a terminal to see it,
   e.g. `/Applications/REAPER.app/Contents/MacOS/REAPER`. Apps launched from the Dock
   send it nowhere.
+- **Console noise**: the debug configurations set `OS_ACTIVITY_MODE=disable`, which
+  hides macOS system log messages (AppKit warnings, the DAW's own logging) that the
+  debugger would otherwise show. `DBG()` isn't affected. Remove the `env` entry in
+  `.vscode/launch.json` if you need those messages.
 - **Breakpoints** work in your sources, headers and JUCE's own code. A failing
   `jassert` stops in the debugger at the assertion, like a breakpoint.
 - **JUCE types**: `xmake/juce.lldbinit` makes `juce::String`, `Identifier`, `File`,

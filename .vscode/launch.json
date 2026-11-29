@@ -4,6 +4,9 @@
     // - DBG() output and JUCE assertion messages appear in the debug console.
     // - A failing jassert stops in the debugger like a breakpoint.
     // - xmake/juce.lldbinit makes juce::String, Identifier, File, Array, ... readable.
+    // - "env" hides macOS system log messages (AppKit, the host's NSLog, ...) that the
+    //   debugger would otherwise mirror into the console. DBG() writes to stderr directly,
+    //   so it still shows. Remove the "env" block if you need those system messages.
     "version": "0.2.0",
     "configurations": [
         {
@@ -17,6 +20,7 @@
             },
             "cwd": "${workspaceFolder}",
             "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
+            "env": { "OS_ACTIVITY_MODE": "disable" },
             "terminal": "console"
         },
         {
@@ -34,6 +38,7 @@
             "program": "/Applications/REAPER_plain/REAPER_plain.app/Contents/MacOS/REAPER",
             "cwd": "${workspaceFolder}",
             "initCommands": ["command source ${workspaceFolder}/xmake/juce.lldbinit"],
+            "env": { "OS_ACTIVITY_MODE": "disable" },
             "terminal": "console"
         },
         {

@@ -7,7 +7,8 @@
     (Cmd-R) launches the Standalone app under the Xcode debugger. To debug the
     plugin in a DAW instead, edit the scheme and pick the DAW as the executable.
 
-    DBG() output appears in Xcode's console, and the scheme loads
+    DBG() output appears in Xcode's console (macOS system log noise is hidden
+    via OS_ACTIVITY_MODE=disable in the scheme), and the scheme loads
     xmake/juce.lldbinit so JUCE types display readably in the debugger.
 
     Source files are shown in the navigator for editing. Xcode does not index
@@ -174,7 +175,12 @@ local function _scheme(name, targetid, runnable, lldbinit)
         '      </BuildActionEntries>',
         '   </BuildAction>',
         '   <LaunchAction buildConfiguration = "Debug" customLLDBInitFile = "' .. lldbinit .. '" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" debugServiceExtension = "internal" allowLocationSimulation = "YES">',
-        run .. '   </LaunchAction>',
+        run,
+        -- Hide macOS system log noise (AppKit, host NSLog) in the console; DBG() still shows.
+        '      <EnvironmentVariables>',
+        '         <EnvironmentVariable key = "OS_ACTIVITY_MODE" value = "disable" isEnabled = "YES"></EnvironmentVariable>',
+        '      </EnvironmentVariables>',
+        '   </LaunchAction>',
         '   <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" savedToolIdentifier = "" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES">',
         run .. '   </ProfileAction>',
         '   <AnalyzeAction buildConfiguration = "Debug"></AnalyzeAction>',
