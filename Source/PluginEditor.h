@@ -1,57 +1,66 @@
-/*
-  ==============================================================================
-
-    This file contains the basic framework code for a JUCE plugin editor.
-
-  ==============================================================================
-*/
-
 #pragma once
 
 #include <JuceHeader.h>
-#include "PluginProcessor.h"
-#include "imgui/core/imgui_impl_opengl3.h"
-#include "imgui/core/imgui_impl_juce.h"
-#include "imgui/implot/implot.h"
-#include "imgui/implot/implot_internal.h"
 
-//==============================================================================
+#include "PluginProcessor.h"
+#include "ui/MeterView.h"
+
+#include <atomic>
+#include <memory>
+
+struct ImGuiContext;
+struct ImPlotContext;
+class ImGuiJuceInput;
+
 /**
+    Dear ImGui editor rendered through juce::OpenGLContext.
+
+    Threads and lifetimes
+    ---------------------
+    - Constructor / destructor (message thread): create and destroy the ImGui and ImPlot
+      contexts, the font atlas (CPU side) and the input layer. The GL context is attached
+      last and detached first, so rendering never overlaps them.
+    - newOpenGLContextCreated / openGLContextClosing (GL context current): create and
+      release only GPU resources (ImGui OpenGL3 renderer). They can run several times
+      (the editor is hidden/shown); the atlas is re-uploaded automatically.
+    - renderOpenGL (JUCE's shared render thread): the only place ImGui is used per frame.
 */
-class Simplemeter3AudioProcessorEditor  : public juce::AudioProcessorEditor, public juce::OpenGLRenderer
+class Simplemeter3AudioProcessorEditor final : public juce::AudioProcessorEditor,
+                                               private juce::OpenGLRenderer
 {
 public:
-    Simplemeter3AudioProcessorEditor (Simplemeter3AudioProcessor&);
+    explicit Simplemeter3AudioProcessorEditor (Simplemeter3AudioProcessor&);
     ~Simplemeter3AudioProcessorEditor() override;
 
-    //=================================ImGui========================================
+    void resized() override;
+
+private:
+    // juce::OpenGLRenderer
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;
     void openGLContextClosing() override;
-    
-private:
-    // This reference is provided as a quick way for your editor to
-    // access the processor object that created it.
-    Simplemeter3AudioProcessor& audioProcessor;
-    
-    //=================================ImGui========================================
-    juce::OpenGLContext glctx;
-    ImGuiContext *imgui_ctx; // only need one for the whole plugin
-    std::unique_ptr<ImGui_Juce_Backend> imguiBackend;
-    
-    static constexpr bool enableMetricsWindow {false};
-    static constexpr bool enableStyleWindow {false};
-    
+
+    void drawImGui (sm3::state::MeterSettings& settings, bool& settingsChanged);
+    void drawSettingsMenu (sm3::state::MeterSettings& settings, bool& settingsChanged);
     void saveLayout();
-    void loadLayout();
-    void drawImGui();
-    
-    std::chrono::high_resolution_clock::time_point lastRender;
-    static constexpr float frameRate = 120.0f;
-    //=================================ImPlot=======================================
-    ImPlotContext *implot_ctx; // only need one for the whole plugin
-    
-    //==============================================================================
+
+    Simplemeter3AudioProcessor& audioProcessor;
+
+    juce::OpenGLContext glContext;
+    ImGuiContext* imguiContext = nullptr;
+    ImPlotContext* implotContext = nullptr;
+    std::unique_ptr<ImGuiJuceInput> input;
+    bool rendererInitialised = false; // GL thread
+
+    MeterView inputView  { "Input", false };
+    MeterView outputView { "Output", true };
+    bool meterSettingsOpen = false; // GL thread
+
+    // Message thread -> GL thread
+    std::atomic<int> displayWidth { 0 }, displayHeight { 0 };
+
+    static constexpr bool kShowMetricsWindow = false; // debugging aids
+    static constexpr bool kShowStyleEditor = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Simplemeter3AudioProcessorEditor)
 };

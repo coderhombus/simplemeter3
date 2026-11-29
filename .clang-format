@@ -1,0 +1,21 @@
+# Close to JUCE's own style. Applies to Source/ (except imgui/, see Source/imgui/.clang-format) and tests/.
+# Not applied to existing code wholesale: format files you touch (`clang-format -i <file>`).
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++20
+ColumnLimit: 120
+IndentWidth: 4
+AccessModifierOffset: -4
+BreakBeforeBraces: Allman
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLambdasOnASingleLine: All
+SpaceBeforeParens: NonEmptyParentheses
+SpaceAfterCStyleCast: true
+SpaceAfterLogicalNot: true
+PointerAlignment: Left
+NamespaceIndentation: None
+IndentPPDirectives: AfterHash
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+BreakConstructorInitializers: BeforeComma

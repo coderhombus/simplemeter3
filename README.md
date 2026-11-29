@@ -8,8 +8,8 @@ doesn't depend on any IDE: it builds from the terminal, VS Code, Zed, Gram or Xc
 ## Requirements
 
 - **xmake** 2.9 or newer (`brew install xmake`, or see xmake.io)
-- **JUCE** installed somewhere on your machine (the folder that contains `modules/`).
-  JUCE isn't downloaded or copied into this repo.
+- **JUCE 8.0.9 or newer** installed somewhere on your machine (the folder that contains
+  `modules/`). JUCE isn't downloaded or copied into this repo. Tested with 8.0.11 and 9.0.6.
 - A C++20 compiler: Xcode command line tools on macOS, GCC/Clang on Linux, MSVC on Windows.
 - Linux only, JUCE's system packages, e.g. on Debian/Ubuntu:
   `libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev libgl-dev libegl-dev`
@@ -37,6 +37,9 @@ xmake run simplemeter3_Standalone
 xmake clean
 ```
 
+Compiling JUCE takes a lot of memory per job. On machines with little RAM (8 GB or
+less) limit the parallel jobs, e.g. `xmake -j2`.
+
 Build output goes into `build/artefacts/<mode>/`:
 
 ```
@@ -58,6 +61,27 @@ xmake f --universal=y      # macOS: arm64 + x86_64 universal binaries
 
 `xmake f` options are reset whenever you run `xmake f` again (e.g. to change
 mode), so pass them together with the mode (`xmake f -m release --universal=y`).
+
+## Tests
+
+```sh
+xmake test                                    # unit tests (no JUCE needed, a few seconds)
+xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests
+```
+
+- `simplemeter3_Tests` (`tests/*.cpp`) covers the engine-independent code in `Source/dsp`
+  and `Source/state`: RMS and peak measurement, non-finite input, window changes, block-size
+  independence, dB mapping, ticks, readouts, ballistics and settings validation. It includes a
+  stress test of the audio/UI thread interface; run it under ThreadSanitizer with
+  `xmake f -m debug --policies=build.sanitizer.thread && xmake test`.
+- `simplemeter3_HostTests` (`tests/host/`) runs the real processor and editor: bus layouts,
+  `processBlock` metering, state save/load (including corrupt and old states) and repeated
+  editor open/close with two instances. Editor tests need a display. On a headless Linux
+  machine use Xvfb: `Xvfb :99 & DISPLAY=:99 xmake run simplemeter3_HostTests`.
+  `SM3_VISUAL=1 xmake run simplemeter3_HostTests visual` opens an editor fed with a known
+  signal (L: -6 dBFS peak / -9.01 dBFS RMS, R: -20 / -23.01) for a visual check.
+
+Things only a DAW can verify (REAPER first) are listed in `tests/MANUAL.md`.
 
 ## Editors
 
@@ -116,6 +140,28 @@ DAWs built with Apple's hardened runtime (Logic Pro, Ableton Live, …) don't al
 debuggers at all. Use REAPER, Bitwig, or JUCE's own AudioPluginHost
 (`/Applications/JUCE/extras/AudioPluginHost`, build it once with Projucer or CMake).
 
+## How the code is organised
+
+```
+Source/
+    PluginProcessor.*       audio entry points, buses, state save/load
+    PluginEditor.*          ImGui editor on juce::OpenGLContext (threads/lifetimes documented in the header)
+    PluginConfig.h          compile-time configuration (kMaxChannels)
+    Parameters.h            automatable parameters, defined in one table (currently none)
+    dsp/LevelMeter.h        peak + RMS measurement, lock-free audio <-> UI interface (no JUCE)
+    dsp/MeterScale.h        dB mapping, ticks, readouts, ballistics (no JUCE)
+    state/MeterSettings.h   saved non-automatable settings + validation (no JUCE)
+    ui/MeterView.*          draws one meter with ImPlot
+    ui/ImGuiJuceInput.*     ImGui platform layer: JUCE input -> ImGui, thread-safe
+    ui/ImGuiUserConfig.h    Dear ImGui configuration (thread-local context)
+    imgui/                  vendored Dear ImGui / ImPlot / imgui-knobs, see imgui/VENDORED.md
+tests/                      unit tests, host tests, manual DAW checklist
+```
+
+Threads: the audio thread only touches `LevelMeter::process()`; the editor reads meters
+lock-free and changes settings through atomics; ImGui runs entirely on JUCE's OpenGL
+render thread.
+
 ## How the build is organised
 
 ```
@@ -158,6 +204,8 @@ juce_plugin({
     sources           = {"Source/**.cpp"},
     headers           = {"Source/**.h"},
     resources         = {"Resources/*"},  -- optional BinaryData
+    -- optional: third_party_sources (compiled without warnings), includedirs,
+    -- warnings = false (project sources get -Wall -Wextra / /W4 by default)
 })
 ```
 

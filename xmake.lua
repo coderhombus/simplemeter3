@@ -70,15 +70,55 @@ juce_plugin({
     defines = {
         "JUCE_STRICT_REFCOUNTEDPOINTER=1",
         "JUCE_VST3_CAN_REPLACE_VST2=0",
+        -- Dear ImGui configuration (thread-local context): replaces imgui/core/imconfig.h.
+        "IMGUI_USER_CONFIG=\"ui/ImGuiUserConfig.h\"",
     },
 
     cxx_standard = "c++20",
     macos_min    = "12.0",
 
-    -- Source files (includes the bundled Dear ImGui / ImPlot / imgui-knobs).
-    sources = {"Source/**.cpp"},
-    headers = {"Source/**.h"},
+    -- Project sources (compiled with warnings) and the bundled Dear ImGui / ImPlot /
+    -- imgui-knobs (compiled without, see Source/imgui/VENDORED.md).
+    sources             = {"Source/*.cpp", "Source/ui/*.cpp"},
+    third_party_sources = {"Source/imgui/**.cpp"},
+    headers             = {"Source/**.h"},
+    includedirs         = {"Source"},
 
     -- Files embedded as BinaryData::<name> (e.g. BinaryData::RobotoVariableFont_wdthwght_ttf).
-    resources = {"Assets/fonts/*.ttf"},
+    resources = {"Assets/fonts/Roboto-VariableFont_wdth,wght.ttf"},
 })
+
+------------------------------------------------------------------------------
+-- Unit tests for the engine-independent code (Source/dsp, Source/state).
+-- No JUCE needed:   xmake build simplemeter3_Tests && xmake run simplemeter3_Tests
+-- or:               xmake test
+-- Thread sanitizer: xmake f -m debug --policies=build.sanitizer.thread && xmake test
+------------------------------------------------------------------------------
+target("simplemeter3_Tests")
+    set_kind("binary")
+    set_default(false)
+    set_languages("c++20")
+    add_files("tests/*.cpp")
+    add_includedirs("Source")
+    if is_plat("windows") then
+        add_cxflags("/W4")
+    else
+        add_cxflags("-Wall", "-Wextra", "-Wshadow", "-Wconversion")
+        add_syslinks("pthread")
+    end
+    add_tests("default")
+target_end()
+
+------------------------------------------------------------------------------
+-- Integration tests with JUCE: real processor + editor (state, layouts, metering,
+-- editor lifecycle). Editor tests need a display; they are skipped without one.
+--   xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests
+------------------------------------------------------------------------------
+target("simplemeter3_HostTests")
+    set_kind("binary")
+    set_default(false)
+    set_languages("c++20")
+    add_deps("simplemeter3_SharedCode")
+    add_files("tests/host/*.cpp")
+    add_defines("JucePlugin_Build_Standalone=0", "JucePlugin_Build_VST3=0")
+target_end()

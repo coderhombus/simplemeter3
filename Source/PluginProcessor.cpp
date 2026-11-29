@@ -1,253 +1,161 @@
-/*
-  ==============================================================================
-
-    This file contains the basic framework code for a JUCE plugin processor.
-
-  ==============================================================================
-*/
-
 #include "PluginProcessor.h"
+
+#include "Parameters.h"
+#include "PluginConfig.h"
 #include "PluginEditor.h"
+
+namespace
+{
+const juce::Identifier kStateTag      { "SimpleMeter3State" };
+const juce::Identifier kStateVersion  { "stateVersion" };
+const juce::Identifier kParamsTag     { "Parameters" };
+const juce::Identifier kSettingsTag   { "MeterSettings" };
+const juce::Identifier kImGuiTag      { "ImGui" };
+const juce::Identifier kLayoutAttr    { "layout" };
+} // namespace
 
 //==============================================================================
 Simplemeter3AudioProcessor::Simplemeter3AudioProcessor()
-#ifndef JucePlugin_PreferredChannelConfigurations
-     : AudioProcessor (BusesProperties()
-                     #if ! JucePlugin_IsMidiEffect
-                      #if ! JucePlugin_IsSynth
-                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                      #endif
-                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-                     #endif
-                       )
-#endif
-, inputMeter("Input"), outputMeter("Output")
-//, params{*this, nullptr, "Parameters", createParameterLayout()}
-, params{*this, nullptr, ProjectInfo::projectName, createParameterLayout()}
+    : AudioProcessor (BusesProperties()
+                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      params (*this, nullptr, kParamsTag, sm3::params::createLayout())
 {
-//    freqParam = dynamic_cast<juce::AudioParameterFloat*>(params.getParameter("freq"));
-    meterRMSParam = dynamic_cast<juce::AudioParameterFloat*>(params.getParameter("meterRMS"));
-//    inputGainParam = dynamic_cast<juce::AudioParameterFloat*>(params.getParameter("inputgain"));
-//    outputGainParam = dynamic_cast<juce::AudioParameterFloat*>(params.getParameter("outputgain"));
-}
-
-Simplemeter3AudioProcessor::~Simplemeter3AudioProcessor()
-{
+    applyMeasurementSettings (settings);
 }
 
 //==============================================================================
-const juce::String Simplemeter3AudioProcessor::getName() const
+void Simplemeter3AudioProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
 {
-    return JucePlugin_Name;
-}
-
-bool Simplemeter3AudioProcessor::acceptsMidi() const
-{
-   #if JucePlugin_WantsMidiInput
-    return true;
-   #else
-    return false;
-   #endif
-}
-
-bool Simplemeter3AudioProcessor::producesMidi() const
-{
-   #if JucePlugin_ProducesMidiOutput
-    return true;
-   #else
-    return false;
-   #endif
-}
-
-bool Simplemeter3AudioProcessor::isMidiEffect() const
-{
-   #if JucePlugin_IsMidiEffect
-    return true;
-   #else
-    return false;
-   #endif
-}
-
-double Simplemeter3AudioProcessor::getTailLengthSeconds() const
-{
-    return 0.0;
-}
-
-int Simplemeter3AudioProcessor::getNumPrograms()
-{
-    return 1;   // NB: some hosts don't cope very well if you tell them there are 0 programs,
-                // so this should be at least 1, even if you're not really implementing programs.
-}
-
-int Simplemeter3AudioProcessor::getCurrentProgram()
-{
-    return 0;
-}
-
-void Simplemeter3AudioProcessor::setCurrentProgram (int index)
-{
-}
-
-const juce::String Simplemeter3AudioProcessor::getProgramName (int index)
-{
-    return {};
-}
-
-void Simplemeter3AudioProcessor::changeProgramName (int index, const juce::String& newName)
-{
-}
-
-//==============================================================================
-void Simplemeter3AudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
-{
-    
-    inputMeter.reset();
-    outputMeter.reset();
-    float rmsWindowSize = meterRMSParam->get();
-    inputMeter.prepare(sampleRate, getTotalNumInputChannels(), samplesPerBlock, rmsWindowSize);
-    outputMeter.prepare(sampleRate, getTotalNumInputChannels(), samplesPerBlock, rmsWindowSize);
-    // Use this method as the place to do any pre-playback
-    // initialisation that you need..
+    meters[inputMeterIndex].prepare (sampleRate, getTotalNumInputChannels());
+    meters[outputMeterIndex].prepare (sampleRate, getTotalNumOutputChannels());
 }
 
 void Simplemeter3AudioProcessor::releaseResources()
 {
-    inputMeter.reset();
-    outputMeter.reset();
-    // When playback stops, you can use this as an opportunity to free up any
-    // spare memory, etc.
+    // The meter history is kept (it is reused by the next prepareToPlay).
 }
 
-#ifndef JucePlugin_PreferredChannelConfigurations
 bool Simplemeter3AudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-  #if JucePlugin_IsMidiEffect
-    juce::ignoreUnused (layouts);
-    return true;
-  #else
-    // This is the place where you check if the layout is supported.
-    // In this template code we only support mono or stereo.
-    // Some plugin hosts, such as certain GarageBand versions, will only
-    // load plugins that support stereo bus layouts.
-//    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::mono()
-//     && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
-//        return false;
+    const auto& in  = layouts.getMainInputChannelSet();
+    const auto& out = layouts.getMainOutputChannelSet();
 
-    // This checks if the input layout matches the output layout
-   #if ! JucePlugin_IsSynth
-    if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
-        return false;
-   #endif
-
-    return true;
-  #endif
+    // The meters measure the same channels in and out, so the layouts must match,
+    // and be enabled and no wider than the meters (sm3::config::kMaxChannels).
+    return in == out && sm3::config::isSupportedChannelCount (out.size());
 }
-#endif
 
-void Simplemeter3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+void Simplemeter3AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    auto totalNumInputChannels  = getTotalNumInputChannels();
-    auto totalNumOutputChannels = getTotalNumOutputChannels();
+    const int numIn  = getTotalNumInputChannels();
+    const int numOut = getTotalNumOutputChannels();
+    const int numSamples = buffer.getNumSamples();
 
-    // In case we have more outputs than inputs, this code clears any output
-    // channels that didn't contain input data, (because these aren't
-    // guaranteed to be empty - they may contain garbage).
-    // This is here to avoid people getting screaming feedback
-    // when they first compile a plugin, but obviously you don't need to keep
-    // this code if your algorithm always overwrites all the output channels.
-    for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
-        buffer.clear (i, 0, buffer.getNumSamples());
+    for (int ch = numIn; ch < numOut; ++ch)
+        buffer.clear (ch, 0, numSamples);
 
-    inputMeter.process(buffer);
-    outputMeter.process(buffer);
-    // This is the place where you'd normally do the guts of your plugin's
-    // audio processing...
-    // Make sure to reset the state if your inner loop is processing
-    // the samples and the outer loop is handling the channels.
-    // Alternatively, you can process the samples with the channels
-    // interleaved by keeping the same state.
-//    for (int channel = 0; channel < totalNumInputChannels; ++channel)
-//    {
-//        auto* channelData = buffer.getWritePointer (channel);
-//
-//        // ..do something to the data...
-//    }
+    meters[inputMeterIndex].process (buffer.getArrayOfReadPointers(), std::min (numIn, buffer.getNumChannels()), numSamples);
+
+    // Audio processing goes here.
+
+    meters[outputMeterIndex].process (buffer.getArrayOfReadPointers(), std::min (numOut, buffer.getNumChannels()), numSamples);
 }
 
 //==============================================================================
-bool Simplemeter3AudioProcessor::hasEditor() const
-{
-    return true; // (change this to false if you choose to not supply an editor)
-}
-
 juce::AudioProcessorEditor* Simplemeter3AudioProcessor::createEditor()
 {
     return new Simplemeter3AudioProcessorEditor (*this);
 }
 
 //==============================================================================
+sm3::state::MeterSettings Simplemeter3AudioProcessor::getSettings() const
+{
+    const std::scoped_lock lock (settingsMutex);
+    return settings;
+}
+
+void Simplemeter3AudioProcessor::setSettings (const sm3::state::MeterSettings& newSettings)
+{
+    const auto clean = newSettings.sanitised();
+    {
+        const std::scoped_lock lock (settingsMutex);
+        settings = clean;
+    }
+    applyMeasurementSettings (clean);
+}
+
+void Simplemeter3AudioProcessor::applyMeasurementSettings (const sm3::state::MeterSettings& s) noexcept
+{
+    for (auto& meter : meters)
+    {
+        meter.setWindowMs (s.rmsWindowMs);
+        meter.setMode (s.rmsMode);
+    }
+}
+
+juce::String Simplemeter3AudioProcessor::getGuiLayout() const
+{
+    const std::scoped_lock lock (layoutMutex);
+    return guiLayout;
+}
+
+void Simplemeter3AudioProcessor::setGuiLayout (const juce::String& layout)
+{
+    const std::scoped_lock lock (layoutMutex);
+    guiLayout = layout;
+}
+
+//==============================================================================
 void Simplemeter3AudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-  auto xml = std::make_unique<juce::XmlElement>("State");
+    juce::XmlElement root (kStateTag);
+    root.setAttribute (kStateVersion, sm3::state::MeterSettings::kVersion);
 
-  // audio plugin parameters
-  if (auto apxml = params.copyState().createXml())
-    xml->prependChildElement(apxml.release());
+    if (auto paramsXml = params.copyState().createXml())
+        root.addChildElement (paramsXml.release());
 
-  // gui layout
-  auto guixml = xml->createNewChildElement("ImGui");
-  {
-    const juce::ScopedLock lk(guiLayoutLock);
-    guixml->setAttribute("layout", this->guiLayout);
-  }
+    auto* settingsXml = root.createNewChildElement (kSettingsTag);
+    for (const auto& [key, value] : getSettings().toKeyValues())
+        settingsXml->setAttribute (juce::Identifier (key.c_str()), value);
 
-  // custom parameters
-//  auto cpxml = xml->createNewChildElement("CustomParams");
-//  cpxml->setAttribute("gain", gain.load());
+    root.createNewChildElement (kImGuiTag)->setAttribute (kLayoutAttr, getGuiLayout());
 
-  copyXmlToBinary(*xml, destData);
-//  DBG("Serialized State XML:\n" << xml->toString());
+    copyXmlToBinary (root, destData);
 }
 
 void Simplemeter3AudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    DBG("Setting...");
-  auto xml = getXmlFromBinary(data, sizeInBytes);
-    
-  if (!xml)
+    const auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr)
     {
-        DBG("Setting...nothing found");
+        DBG ("SimpleMeter3: state ignored (not valid XML)");
         return;
     }
 
-  // audio plugin parameters
-  if (auto e = xml->getChildByName(params.state.getType()))
-    params.replaceState(juce::ValueTree::fromXml(*e));
-
-  // gui layout
-  if (auto e = xml->getChildByName("ImGui")) {
-    if (e->hasAttribute("layout")) {
-      juce::String layout = e->getStringAttribute("layout");
-      {
-        const juce::ScopedLock lk(guiLayoutLock);
-        this->guiLayout = layout;
-      }
+    if (xml->getIntAttribute (kStateVersion, 0) > sm3::state::MeterSettings::kVersion)
+    {
+        DBG ("SimpleMeter3: state saved by a newer version; loading the settings it shares");
     }
-  }
 
-    // custom parameters root
-  if (auto cpe = xml->getChildByName("CustomParams")) {
-//      if (cpe->hasAttribute("gain"))
-//          gain = (float)cpe->getDoubleAttribute("gain");
-  }
-            
-//    DBG("Loaded State XML:\n" << xml->toString());
+    if (auto* p = xml->getChildByName (kParamsTag))
+        params.replaceState (juce::ValueTree::fromXml (*p));
+
+    // Missing keys keep their defaults; values are validated in fromKeyValues().
+    const auto* s = xml->getChildByName (kSettingsTag);
+    setSettings (sm3::state::MeterSettings::fromKeyValues ([s] (std::string_view key) -> std::optional<double> {
+        const juce::String name (key.data(), key.size());
+        if (s == nullptr || ! s->hasAttribute (name))
+            return std::nullopt;
+        return s->getDoubleAttribute (name);
+    }));
+
+    if (auto* gui = xml->getChildByName (kImGuiTag))
+        setGuiLayout (gui->getStringAttribute (kLayoutAttr));
 }
 
-
 //==============================================================================
-// This creates new instances of the plugin..
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new Simplemeter3AudioProcessor();

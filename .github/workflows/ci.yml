@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # 8.0.11: the version used for development. 9.x: also runs the editor tests
+        # (JUCE 8 can't open windows on Xvfb without a window manager; they are skipped there).
+        juce: ["8.0.11", "9.0.6"]
+    env:
+      JUCE_VERSION: ${{ matrix.juce }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages (JUCE on Linux + Xvfb for editor tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev \
+            libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev \
+            libxrender-dev libgl-dev libegl-dev xvfb libgl1-mesa-dri
+
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      # The project uses a system-wide JUCE; CI provides one the same way.
+      - name: JUCE
+        run: git clone --depth 1 --branch "$JUCE_VERSION" https://github.com/juce-framework/JUCE.git "$HOME/JUCE"
+
+      - name: Unit tests (no JUCE)
+        run: |
+          xmake f -m debug --juce_dir="$HOME/JUCE" --copy_plugins=n -y
+          xmake test
+
+      - name: Build plugin (release)
+        run: |
+          xmake f -m release --juce_dir="$HOME/JUCE" --copy_plugins=n -y
+          xmake build -y -j2
+
+      - name: Host tests (processor + editor under Xvfb)
+        run: |
+          xmake build -y -j2 simplemeter3_HostTests
+          xvfb-run -a -s "-screen 0 1280x900x24" xmake run simplemeter3_HostTests

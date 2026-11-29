@@ -104,7 +104,10 @@ local function _with_defaults(cfg)
     default("modules", {})
     default("defines", {})
     default("sources", {})
+    default("third_party_sources", {})
     default("headers", {})
+    default("includedirs", {})
+    default("warnings", true)
     default("resources", {})
     -- Where to look for JUCE when neither --juce_dir nor $JUCE_DIR is set.
     cfg.juce_dir_defaults = table.join(cfg.juce_dir or {},
@@ -114,6 +117,14 @@ local function _with_defaults(cfg)
         table.insert(cfg.modules, "juce_audio_plugin_client")
     end
     return cfg
+end
+
+-- Warning flags for the project's own sources (cfg.warnings = false turns them off).
+local function _warning_flags()
+    if is_plat("windows") then
+        return {"/W4"}
+    end
+    return {"-Wall", "-Wextra"}
 end
 
 function juce_plugin(cfg)
@@ -136,8 +147,15 @@ function juce_plugin(cfg)
         set_kind("static")
         set_default(false)
         set_languages(cfg.cxx_standard)
-        add_files(cfg.sources)
+        -- Project sources get warnings; JUCE modules and third_party_sources don't.
+        add_files(cfg.sources, {cxflags = cfg.warnings and _warning_flags() or nil})
+        if #cfg.third_party_sources > 0 then
+            add_files(cfg.third_party_sources)
+        end
         add_headerfiles(cfg.headers)
+        if #cfg.includedirs > 0 then
+            add_includedirs(cfg.includedirs, {public = true})
+        end
         on_load(function (target)
             import("juce.project").load_shared_code(target, cfg)
         end)
