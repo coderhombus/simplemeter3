@@ -89,6 +89,17 @@ Simplemeter3AudioProcessorEditor::Simplemeter3AudioProcessorEditor (Simplemeter3
     setOpaque (false); // nothing is painted by JUCE; the GL renderer fills the component
     setWantsKeyboardFocus (settings.allowKeyboardInput);
     setResizable (true, true);
+    // JUCE's resize grip is a child component: it is only drawn while component painting is on
+    // (during resizes), which would make it flash. Keep it working but invisible, as it was
+    // before resizes switched painting on.
+    for (auto* child : getChildren())
+        if (dynamic_cast<juce::ResizableCornerComponent*> (child) != nullptr)
+            child->setAlpha (0.0f);
+
+    // Optional frame log for diagnosing resize behaviour in a host:
+    //   SM3_FRAME_LOG=/tmp/sm3-frames.log /Applications/REAPER.app/Contents/MacOS/REAPER
+    if (const char* logPath = std::getenv ("SM3_FRAME_LOG"); logPath != nullptr && *logPath != 0)
+        frameLog = std::fopen (logPath, "a");
     setResizeLimits (sm3::state::MeterSettings::kMinEditorWidth, sm3::state::MeterSettings::kMinEditorHeight,
                      sm3::state::MeterSettings::kMaxEditorSize, sm3::state::MeterSettings::kMaxEditorSize);
     setSize (settings.editorWidth, settings.editorHeight);
@@ -100,18 +111,19 @@ Simplemeter3AudioProcessorEditor::Simplemeter3AudioProcessorEditor (Simplemeter3
     glContext.setOpenGLVersionRequired (juce::OpenGLContext::openGL3_2);
    #endif
     glContext.setRenderer (this);
-    // Repaint scheduling (see onVBlank()):
-    // - Component painting off: with it on, JUCE takes the MessageManager lock and repaints a
-    //   full-window component buffer on every frame, because on macOS the display link marks
-    //   every frame as needing component painting. That stalled the message thread (the
-    //   original resize freeze).
-    // - Continuous repainting off: with it on, the macOS display link drives renders on the
-    //   GL thread even while the host is live-resizing the window on the main thread, so
-    //   frames for the old surface size get presented into the resized view (the jitter).
-    //   Instead, frames are requested from a vblank callback on the message thread, paused
-    //   during a resize; JUCE then draws each resize step synchronously on the main thread
-    //   (OpenGLContext's handleResize() on macOS).
-    glContext.setComponentPaintingEnabled (false);
+    // Repaint scheduling. Measured against JUCE 8.0.11's OpenGLContext (see onVBlank(), resized()):
+    // - Continuous repainting off: on macOS the display link would render on the GL thread every
+    //   vsync, and with component painting each of those frames takes the MessageManager lock
+    //   (the original resize freeze). Frames are requested from a vblank callback instead.
+    // - Component painting off normally (no per-frame MessageManager lock), but ON while the
+    //   window is being resized. On macOS JUCE draws each resize step synchronously on the main
+    //   thread (handleResize), but every step also wakes the render thread before the native view
+    //   has been updated. Only with component painting does a render-thread frame wait for the
+    //   MessageManager lock (taken before the GL context lock), which keeps it from drawing a
+    //   frame for the old surface in the middle of the resize: that frame was the jitter.
+    // The initial setSize() above counts as a resize, so painting starts on and is switched off
+    // by onVBlank() once the window has settled.
+    glContext.setComponentPaintingEnabled (resizeSyncActive);
     glContext.setContinuousRepainting (false); // must be set before attachTo(): on macOS changing it re-attaches
     glContext.setSwapInterval (1);
     glContext.attachTo (*this);
@@ -123,14 +135,24 @@ Simplemeter3AudioProcessorEditor::~Simplemeter3AudioProcessorEditor()
     jassert (! rendererInitialised);
 
     input.reset();
+    if (frameLog != nullptr)
+        std::fclose (frameLog);
     ImPlot::DestroyContext (implotContext);
     ImGui::DestroyContext (imguiContext);
 }
 
 void Simplemeter3AudioProcessorEditor::onVBlank()
 {
-    if (juce::Time::getMillisecondCounterHiRes() - lastResizeMs < kResizeSettleMs)
-        return; // live resize: frames come from JUCE's synchronous resize render only
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastResizeMs < kResizeSettleMs)
+        return; // live resize: frames come from JUCE's resize rendering only
+
+    if (resizeSyncActive)
+    {
+        resizeSyncActive = false;
+        glContext.setComponentPaintingEnabled (false);
+        logFrameEvent ("resize settled: component painting off");
+    }
 
     glContext.triggerRepaint();
 }
@@ -138,6 +160,16 @@ void Simplemeter3AudioProcessorEditor::onVBlank()
 void Simplemeter3AudioProcessorEditor::resized()
 {
     lastResizeMs = juce::Time::getMillisecondCounterHiRes();
+    componentWidth.store (getWidth(), std::memory_order_relaxed);
+    componentHeight.store (getHeight(), std::memory_order_relaxed);
+
+    if (! resizeSyncActive)
+    {
+        resizeSyncActive = true;
+        glContext.setComponentPaintingEnabled (true);
+        logFrameEvent ("resize started: component painting on");
+    }
+    logFrameEvent ("resized");
 
     const int w = getWidth(), h = getHeight();
     audioProcessor.updateSettings ([w, h] (sm3::state::MeterSettings& s) {
@@ -182,6 +214,13 @@ void Simplemeter3AudioProcessorEditor::renderOpenGL()
     const auto scale = static_cast<float> (glContext.getRenderingScale());
     if (viewport[2] <= 0 || viewport[3] <= 0 || scale <= 0.0f)
         return;
+
+    if (frameLog != nullptr)
+        std::fprintf (frameLog, "%.3f frame thread=%s viewport=%dx%d scale=%.2f component=%dx%d\n",
+                      juce::Time::getMillisecondCounterHiRes(),
+                      juce::MessageManager::getInstance()->isThisTheMessageThread() ? "main" : "render",
+                      viewport[2], viewport[3], static_cast<double> (scale),
+                      componentWidth.load (std::memory_order_relaxed), componentHeight.load (std::memory_order_relaxed));
     input->newFrame (static_cast<float> (viewport[2]) / scale, static_cast<float> (viewport[3]) / scale, scale);
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
@@ -215,6 +254,12 @@ void Simplemeter3AudioProcessorEditor::renderOpenGL()
         saveLayout();
         io.WantSaveIniSettings = false;
     }
+}
+
+void Simplemeter3AudioProcessorEditor::logFrameEvent (const char* what)
+{
+    if (frameLog != nullptr)
+        std::fprintf (frameLog, "%.3f %s component=%dx%d\n", juce::Time::getMillisecondCounterHiRes(), what, getWidth(), getHeight());
 }
 
 void Simplemeter3AudioProcessorEditor::saveLayout()
@@ -289,7 +334,17 @@ void Simplemeter3AudioProcessorEditor::drawMenuBar (sm3::state::MeterSettings& s
         settingsChanged |= ImGui::Checkbox ("Show Tab Bar", &settings.autoHideTabBar);
         tooltip ("Shows the docking tab button (top-left corner)");
         settingsChanged |= ImGui::Checkbox ("Allow Keyboard Input", &settings.allowKeyboardInput);
-        tooltip ("Lets the plugin take keyboard focus from the host (needed to type values)");
+       #if JUCE_MAC
+        tooltip ("Lets the plugin window take keyboard focus, so you can type values (Cmd+click a slider). "
+                 "Keys are only used while a value is being typed; otherwise they go to the host.\n\n"
+                 "REAPER keeps Cmd+C/V, Space and Return for itself unless \"Send all keyboard input to plug-in\" "
+                 "is enabled in the FX window menu. Right-click a slider to copy/paste without it.");
+       #else
+        tooltip ("Lets the plugin window take keyboard focus, so you can type values (Ctrl+click a slider). "
+                 "Keys are only used while a value is being typed; otherwise they go to the host.\n\n"
+                 "REAPER keeps Ctrl+C/V, Space and Return for itself unless \"Send all keyboard input to plug-in\" "
+                 "is enabled in the FX window menu. Right-click a slider to copy/paste without it.");
+       #endif
 
         ImGui::EndMenu();
     }

@@ -24,3 +24,14 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | 13b | Meter Settings open: click inside it; click elsewhere in the plugin; press Esc | Inside: stays open. Elsewhere: closes. Esc: closes (unless typing a value, where Esc cancels the value) |
 | 14 | Skew 10 and skew 0.5 with range -90..+30, tick steps 1/3/6/12, small and large editor sizes | Ticks and labels only at multiples of the tick step; labels never overlap (crowded ones are left out, their ticks remain) |
 | 15 | Retina: compare text edges with a zoomed screenshot; drag the window between a Retina and a non-Retina display | Text crisp at both; UI fills the window; clicks land where drawn |
+
+## Diagnosing resize behaviour
+
+Launch the host from a terminal with a frame log:
+
+    SM3_FRAME_LOG=/tmp/sm3-frames.log /Applications/REAPER.app/Contents/MacOS/REAPER
+
+Each frame logs the time (ms), the thread that drew it (`main` = JUCE's synchronous resize
+frame on macOS, `render` = render thread), the GL viewport and the component size; resize
+start/settle events are logged too. A frame whose viewport doesn't match the component size,
+or `render` frames between `resize started` and `resize settled`, point at stale frames.

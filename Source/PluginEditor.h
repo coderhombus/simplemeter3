@@ -6,6 +6,7 @@
 #include "ui/MeterView.h"
 
 #include <atomic>
+#include <cstdio>
 #include <memory>
 
 struct ImGuiContext;
@@ -28,7 +29,8 @@ class ImGuiJuceInput;
       synchronously. JUCE serialises the two (context lock), so "render thread" below means
       "inside a render callback".
     - Frame pacing: a vblank callback on the message thread requests frames; it pauses while
-      the window is being resized (see the constructor for why).
+      the window is being resized, and component painting is enabled only during a resize
+      (see the constructor for why).
 */
 class Simplemeter3AudioProcessorEditor final : public juce::AudioProcessorEditor,
                                                private juce::OpenGLRenderer
@@ -50,6 +52,7 @@ private:
     void drawMeterSettingsDialog (sm3::state::MeterSettings& settings, bool& settingsChanged);
     void saveLayout();
     void onVBlank();
+    void logFrameEvent (const char* what);
 
     Simplemeter3AudioProcessor& audioProcessor;
 
@@ -66,6 +69,9 @@ private:
     // Message thread
     static constexpr double kResizeSettleMs = 100.0;
     double lastResizeMs = 0.0;
+    bool resizeSyncActive = false;
+    std::atomic<int> componentWidth { 0 }, componentHeight { 0 }; // for the frame log
+    std::FILE* frameLog = nullptr;                                  // SM3_FRAME_LOG
     juce::VBlankAttachment vblank { this, [this] { onVBlank(); } };
 
     static constexpr bool kShowMetricsWindow = false; // debugging aids
