@@ -165,13 +165,18 @@ The code is in three layers; dependencies point only downwards (`app` → `meter
 Source/
   app/                          this plugin (namespace asx::app)
     PluginIdentity.h            name, window title, state tag, env-var prefix (from xmake.lua)
-    PluginProcessor.*           audio entry points, buses, settings store, state save/load
+    PluginProcessor.*           audio entry points, buses; owns the meters, the settings and
+                                editor-state stores, and registers the saved-state sections
     PluginEditor.*              the window: lays out panels, commits settings once per frame
     MainMenuBar.*               menu order: meter items, editor preferences, Help
     Parameters.h                automatable parameters (currently none)
   framework/                    reusable plugin infrastructure (namespace asx::fw)
     editor/ImGuiEditorHost.*    AudioProcessorEditor hosting ImGui/ImPlot on juce::OpenGLContext:
                                 contexts, fonts, frame pacing, resize fix, frame log, lifetimes
+    state/StateStore.h          thread-safe settings store (read-modify-write, sanitise, on-change)
+    state/EditorState.h         window size, dock layout, editor preferences (no JUCE)
+    state/KeyValues.h           key/value (de)serialisation helpers for settings structs (no JUCE)
+    state/PluginStateSerializer.*  one versioned save/load: parameters + named sections
     imgui/ImGuiJuceInput.*      ImGui platform layer: JUCE input -> ImGui, thread-safe
     imgui/ImGuiUserConfig.h     Dear ImGui configuration (thread-local context)
     ui/Scoped.h                 RAII guards (IDs, styles, child windows, popups, menus)
@@ -183,7 +188,7 @@ Source/
     MeterSection.*              processor side: both engines, layout, transport resets, hold state
     MeterConfig.h               kMaxChannels = 64
     ChannelLayoutInfo.*         host layout -> channel names and BS.1770 loudness weights
-    MeterSettings.h             saved non-automatable settings + validation (no JUCE)
+    MeterSettings.h             the meter's saved, non-automatable settings + validation (no JUCE)
     MeterHoldState.h            max readouts that survive closing the editor
     dsp/MeterEngine.h           one meter: level + true peak + loudness, lock-free audio <-> UI
     dsp/LevelMeter.h            peak + RMS (sliding window, exact or 1 ms history; exponential)
@@ -197,6 +202,7 @@ Source/
   third_party/                  vendored Dear ImGui / ImPlot / imgui-knobs, see VENDORED.md
 tests/
   framework/                    test harness, allocation counter, headless ImGui; widget tests
+  framework/state/              EditorState and StateStore unit tests (no JUCE)
   meter/                        unit tests (no JUCE); meter/ui: headless ImGui tests
   app/                          host tests: real processor and editor
   bench/                        metering benchmark
@@ -207,6 +213,13 @@ Conventions: namespaces follow the folders; includes are relative to `Source/`
 (`"meter/dsp/LevelMeter.h"`); `meter/dsp` and `meter/MeterSettings.h` don't use JUCE, so
 the unit tests build without it. The plugin is named only in `xmake.lua` and
 `app/PluginIdentity.h`.
+
+Saved state: one XML document per instance, written by `fw::state::PluginStateSerializer`:
+the root is named after the plugin (`SimpleMeter3State`, with `stateVersion`), and holds
+`Parameters` (the APVTS), `MeterSettings` and `Editor` (size, preferences, dock layout).
+Missing sections and keys load as defaults; values are validated on load. There is no
+migration from older formats (the plugin is unreleased): bump the version in
+`app/PluginProcessor.cpp` when the meaning of a saved key changes.
 
 Threads: the audio thread only touches `MeterEngine::process()` and the playback-reset check; the editor reads meters
 lock-free and changes settings through atomics; ImGui runs entirely on JUCE's OpenGL

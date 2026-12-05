@@ -2,10 +2,11 @@
 
 #include <JuceHeader.h>
 
+#include "framework/state/EditorState.h"
+#include "framework/state/PluginStateSerializer.h"
+#include "framework/state/StateStore.h"
 #include "meter/MeterSection.h"
 #include "meter/MeterSettings.h"
-
-#include <mutex>
 
 namespace asx::app
 {
@@ -44,43 +45,26 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     //==============================================================================
-    // Editor access. Meters: see MeterSection for threads. Settings and the GUI layout are
-    // copied under a mutex, used from the message and GL threads, never the audio thread.
+    // Editor access. Meters: see MeterSection for threads. Settings and editor state are
+    // StateStores: copied under a short lock from the message and render threads, never the
+    // audio thread (measurement settings reach it through MeterSection's atomics).
 
     meter::MeterSection& getMeters() noexcept { return meters; }
+    fw::state::StateStore<meter::MeterSettings>& meterSettings() noexcept { return meterSettingsStore; }
+    fw::state::StateStore<fw::state::EditorState>& editorState() noexcept { return editorStateStore; }
 
-    meter::MeterSettings getSettings() const;
-    void setSettings (const meter::MeterSettings& newSettings);
+private:
+    // Declaration order is construction order: the stores push to the meters, and the
+    // serializer refers to the stores and the parameters.
+    meter::MeterSection meters;
+    fw::state::StateStore<meter::MeterSettings> meterSettingsStore;
+    fw::state::StateStore<fw::state::EditorState> editorStateStore;
 
-    /** Read-modify-write under the lock, so the GL thread (UI edits) and the message thread
-        (editor size) can't overwrite each other's changes. */
-    template <typename Fn>
-    void updateSettings (Fn&& modify)
-    {
-        meter::MeterSettings updated;
-        {
-            const std::scoped_lock lock (settingsMutex);
-            modify (settings);
-            settings = settings.sanitised();
-            updated = settings;
-        }
-        meters.applySettings (updated);
-    }
-
-    juce::String getGuiLayout() const;
-    void setGuiLayout (const juce::String& layout);
-
+public:
     juce::AudioProcessorValueTreeState params;
 
 private:
-    meter::MeterSection meters;
-
-    mutable std::mutex settingsMutex;
-    meter::MeterSettings settings;
-
-    mutable std::mutex layoutMutex;
-    juce::String guiLayout;
-
+    fw::state::PluginStateSerializer stateSerializer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

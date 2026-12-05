@@ -183,69 +183,90 @@ TEST_CASE ("Host: processBlock meters input and output")
     p->processBlock (mono, midi);
 }
 
-TEST_CASE ("Host: state round trip")
+TEST_CASE ("Host: state round trip (parameters, meter settings, editor state)")
 {
     auto a = makeProcessor();
-    auto s = a->getSettings();
+    auto s = a->meterSettings().get();
     s.rmsWindowMs = 1000.0f;
     s.rmsMode = asx::meter::dsp::RmsMode::Exponential;
     s.range = { -60.0f, 12.0f, 2.0f };
     s.tickStepDb = 3.0f;
     s.showTickLabels = false;
-    s.editorWidth = 900;
-    s.editorHeight = 600;
-    a->setSettings (s);
-    a->setGuiLayout (juce::String::fromUTF8 ("[Window][Default \xc2\xb7 Main]\nPos=0,0\n"));
+    a->meterSettings().set (s);
+    a->editorState().update ([] (asx::fw::state::EditorState& e) {
+        e.width = 900;
+        e.height = 600;
+        e.showTabBar = false;
+        e.allowKeyboardInput = false;
+        e.layout = "[Window][###main]\nPos=0,0\n\xc2\xb7 unicode survives\n";
+    });
 
     juce::MemoryBlock state;
     a->getStateInformation (state);
 
     auto b = makeProcessor();
     b->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
-    CHECK (b->getSettings() == s);
-    CHECK (b->getGuiLayout() == a->getGuiLayout());
-    CHECK (b->getMeters().getEngine (0).getLevel().getWindowMs() == 1000.0f);
+    CHECK (b->meterSettings().get() == s);
+    CHECK (b->editorState().get() == a->editorState().get());
+    CHECK (b->getMeters().getEngine (0).getLevel().getWindowMs() == 1000.0f); // pushed to the meters
     CHECK (b->getMeters().getEngine (1).getLevel().getMode() == asx::meter::dsp::RmsMode::Exponential);
+
+    // The saved format: root named after the plugin, a version, one child per section.
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
+    REQUIRE (xml != nullptr);
+    CHECK (xml->getTagName() == "SimpleMeter3State");
+    CHECK (xml->getIntAttribute ("stateVersion") == 1);
+    CHECK (xml->getChildByName ("Parameters") != nullptr);
+    CHECK (xml->getChildByName ("MeterSettings") != nullptr);
+    CHECK (xml->getChildByName ("Editor") != nullptr);
+    CHECK (xml->getChildByName ("MeterSettings")->getDoubleAttribute ("rmsWindowMs") == 1000.0);
+    CHECK (xml->getChildByName ("Editor")->getIntAttribute ("width") == 900);
 }
 
-TEST_CASE ("Host: invalid and legacy state")
+TEST_CASE ("Host: invalid, foreign and partial state")
 {
     auto p = makeProcessor();
-    auto custom = p->getSettings();
+    auto custom = p->meterSettings().get();
     custom.rmsWindowMs = 42.0f;
-    p->setSettings (custom);
+    p->meterSettings().set (custom);
 
-    // Garbage, empty and truncated data are ignored.
+    // Garbage, empty, truncated and foreign data are ignored (nothing changes).
     const char garbage[] = "definitely not a plugin state";
     p->setStateInformation (garbage, sizeof (garbage));
     p->setStateInformation (nullptr, 0);
     juce::MemoryBlock state;
     p->getStateInformation (state);
     p->setStateInformation (state.getData(), static_cast<int> (state.getSize() / 2));
-    CHECK (p->getSettings().rmsWindowMs == 42.0f);
+    juce::XmlElement foreign ("SomeOtherPluginState");
+    foreign.createNewChildElement ("MeterSettings")->setAttribute ("rmsWindowMs", 5.0);
+    juce::MemoryBlock foreignData;
+    juce::AudioProcessor::copyXmlToBinary (foreign, foreignData);
+    p->setStateInformation (foreignData.getData(), static_cast<int> (foreignData.getSize()));
+    CHECK (p->meterSettings().get().rmsWindowMs == 42.0f);
 
-    // State written by the pre-refactor version: layout kept, settings default.
-    juce::XmlElement legacy ("State");
-    legacy.createNewChildElement ("simplemeter3")->setAttribute ("meterRMS", 300.0);
-    legacy.createNewChildElement ("ImGui")->setAttribute ("layout", "legacy-layout");
-    juce::MemoryBlock legacyData;
-    juce::AudioProcessor::copyXmlToBinary (legacy, legacyData);
-    p->setStateInformation (legacyData.getData(), static_cast<int> (legacyData.getSize()));
-    CHECK (p->getGuiLayout() == "legacy-layout");
-    CHECK (p->getSettings() == asx::meter::MeterSettings {});
-
-    // Out-of-range values are clamped on load.
-    juce::XmlElement bad ("SimpleMeter3State");
-    auto* ms = bad.createNewChildElement ("MeterSettings");
+    // Missing sections and keys load as defaults; out-of-range values are clamped.
+    juce::XmlElement partial ("SimpleMeter3State");
+    auto* ms = partial.createNewChildElement ("MeterSettings");
     ms->setAttribute ("meterMinDb", 20.0);
     ms->setAttribute ("meterMaxDb", 20.0);
     ms->setAttribute ("rmsWindowMs", -5.0);
-    juce::MemoryBlock badData;
-    juce::AudioProcessor::copyXmlToBinary (bad, badData);
-    p->setStateInformation (badData.getData(), static_cast<int> (badData.getSize()));
-    const auto loaded = p->getSettings();
+    juce::MemoryBlock partialData;
+    juce::AudioProcessor::copyXmlToBinary (partial, partialData);
+    p->setStateInformation (partialData.getData(), static_cast<int> (partialData.getSize()));
+    const auto loaded = p->meterSettings().get();
     CHECK (loaded.range.minDb < loaded.range.maxDb);
     CHECK (loaded.rmsWindowMs == asx::meter::dsp::LevelMeter::kMinWindowMs);
+    CHECK (loaded.showPeakReadout == asx::meter::MeterSettings {}.showPeakReadout);
+    CHECK (p->editorState().get() == asx::fw::state::EditorState {}); // no Editor section: defaults
+
+    // A newer version's state: what this version understands still loads.
+    juce::XmlElement newer ("SimpleMeter3State");
+    newer.setAttribute ("stateVersion", 99);
+    newer.createNewChildElement ("MeterSettings")->setAttribute ("rmsWindowMs", 500.0);
+    juce::MemoryBlock newerData;
+    juce::AudioProcessor::copyXmlToBinary (newer, newerData);
+    p->setStateInformation (newerData.getData(), static_cast<int> (newerData.getSize()));
+    CHECK (p->meterSettings().get().rmsWindowMs == 500.0f);
 }
 
 namespace
@@ -362,10 +383,10 @@ TEST_CASE ("Host: reset on playback start")
     p->prepareToPlay (48000.0, 480);
     FakePlayHead head;
     p->setPlayHead (&head);
-    auto s = p->getSettings();
+    auto s = p->meterSettings().get();
     s.resetHoldsOnPlayback = true;
     s.resetLoudnessOnPlayback = true;
-    p->setSettings (s);
+    p->meterSettings().set (s);
 
     juce::AudioBuffer<float> b (2, 480);
     long n = 0;
@@ -391,7 +412,7 @@ TEST_CASE ("Host: reset on playback start")
 
     // Default: loudness is NOT reset on playback (integrated keeps accumulating).
     s.resetLoudnessOnPlayback = false;
-    p->setSettings (s);
+    p->meterSettings().set (s);
     head.playing = false;
     run (*p, b, 1.0f, 3.0, n); // loud, while stopped
     const float integratedBefore = out.getLoudness().integrated;
@@ -440,10 +461,10 @@ TEST_CASE ("Host: processBlock does not allocate (all features on)")
     {
         auto p = makeProcessor();
         REQUIRE (p->setBusesLayout (layout (set, set)));
-        auto s = p->getSettings();
+        auto s = p->meterSettings().get();
         s.truePeakInput = s.truePeakOutput = s.loudnessInput = s.loudnessOutput = true;
         s.resetHoldsOnPlayback = s.resetLoudnessOnPlayback = true;
-        p->setSettings (s);
+        p->meterSettings().set (s);
         p->prepareToPlay (96000.0, 512);
         FakePlayHead head;
         p->setPlayHead (&head);
@@ -499,10 +520,10 @@ TEST_CASE ("Host: meter engine is safe to read while the audio thread runs")
             e.setLoudnessEnabled ((reads & 128) == 0);
             if ((reads & 255) == 0) e.requestLoudnessReset();
         }
-        auto s = p->getSettings();
+        auto s = p->meterSettings().get();
         s.rmsWindowMs = (reads & 1) ? 100.0f : 400.0f;
         s.rmsHistory = (reads & 2) ? asx::meter::dsp::RmsHistory::Millisecond : asx::meter::dsp::RmsHistory::Exact;
-        p->setSettings (s);
+        p->meterSettings().set (s);
         ++reads;
     }
     audio.join();
@@ -556,12 +577,12 @@ TEST_CASE ("Host: editor open/close cycles, before and after prepareToPlay")
     }
 
     // The editor stored its size and (from the GL thread, so it really rendered) its ImGui layout.
-    CHECK (a->getSettings().editorWidth > asx::meter::MeterSettings {}.editorWidth);
+    CHECK (a->editorState().get().width > asx::fw::state::EditorState {}.width);
     // The main window shows the plugin's name; ImGui saves it under its stable "###main" ID,
     // so renaming the plugin keeps the layout.
     CHECK (juce::String (asx::app::identity::mainWindowTitle()) == "SimpleMeter3###main");
-    CHECK (a->getGuiLayout().contains ("[Window][###main]"));
-    CHECK (b->getGuiLayout().contains ("[Window][###main]"));
+    CHECK (juce::String (a->editorState().get().layout).contains ("[Window][###main]"));
+    CHECK (juce::String (b->editorState().get().layout).contains ("[Window][###main]"));
 }
 
 TEST_CASE ("Host: visual check (SIMPLEMETER3_VISUAL=1 only)")

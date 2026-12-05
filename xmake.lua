@@ -102,7 +102,7 @@ target("simplemeter3_Tests")
     set_kind("binary")
     set_default(false)
     set_languages("c++20")
-    add_files("tests/framework/TestMain.cpp", "tests/meter/*.cpp")
+    add_files("tests/framework/TestMain.cpp", "tests/framework/state/*.cpp", "tests/meter/*.cpp")
     add_includedirs("Source", "tests")
     if is_plat("windows") then
         add_cxflags("/W4")

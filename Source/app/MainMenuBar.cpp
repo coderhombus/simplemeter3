@@ -7,7 +7,7 @@
 
 namespace asx::app
 {
-void drawMainMenuBar (fw::ui::SettingsEdit<meter::MeterSettings>& edit, meter::MeterUi& meterUi)
+void drawMainMenuBar (fw::ui::SettingsEdit<fw::state::EditorState>& editor, meter::MeterUi& meterUi)
 {
     if (! ImGui::BeginMenuBar())
         return;
@@ -16,7 +16,7 @@ void drawMainMenuBar (fw::ui::SettingsEdit<meter::MeterSettings>& edit, meter::M
     {
         meterUi.drawMenuItems();
         ImGui::Separator();
-        edit.track (fw::ui::drawEditorPreferenceItems (edit.value.autoHideTabBar, edit.value.allowKeyboardInput));
+        editor.track (fw::ui::drawEditorPreferenceItems (editor.value.showTabBar, editor.value.allowKeyboardInput));
     }
 
     if (const fw::ui::Menu help { "Help" })

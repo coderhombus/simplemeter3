@@ -168,10 +168,6 @@ MeterSettings allNonDefault()
     s.tickStepDb = 3.0f;
     s.showTickLabels = false;
     s.scaleTextPercent = 130.0f;
-    s.autoHideTabBar = false;
-    s.allowKeyboardInput = false;
-    s.editorWidth = 1000;
-    s.editorHeight = 700;
     s.rmsHistory = asx::meter::dsp::RmsHistory::Millisecond;
     s.truePeakInput = true; s.truePeakOutput = false;
     s.loudnessInput = true; s.loudnessOutput = false;
@@ -206,12 +202,8 @@ TEST_CASE ("MeterSettings: per-tab reset and reset all")
     const auto custom = allNonDefault();
     CHECK (custom != MeterSettings {});
 
-    // Reset all: every meter setting back to default, editor preferences kept.
-    auto expected = MeterSettings {};
-    expected.autoHideTabBar = custom.autoHideTabBar;
-    expected.allowKeyboardInput = custom.allowKeyboardInput;
-    expected.editorWidth = custom.editorWidth;
-    expected.editorHeight = custom.editorHeight;
+    // Reset all: every meter setting back to default.
+    const auto expected = MeterSettings {};
     auto all = custom;
     all.resetMeterSettings();
     CHECK (all == expected);
@@ -256,8 +248,6 @@ TEST_CASE ("MeterSettings: missing, invalid and out-of-range values")
         { "skew", -3.0 },
         { "tickStepDb", 100.0 },
         { "scaleTextPercent", 1000.0 },
-        { "editorWidth", 1.0e12 },
-        { "editorHeight", 10.0 },
         { "someFutureKey", 1.0 },
     };
     auto s = MeterSettings::fromKeyValues ([&] (std::string_view key) -> std::optional<double> {
@@ -270,8 +260,6 @@ TEST_CASE ("MeterSettings: missing, invalid and out-of-range values")
     CHECK (s.range.skew == MeterRange::kMinSkew);
     CHECK (s.tickStepDb == 12.0f);
     CHECK (s.scaleTextPercent == MeterSettings::kMaxScaleTextPercent);
-    CHECK (s.editorWidth == MeterSettings {}.editorWidth); // absurd value ignored
-    CHECK (s.editorHeight == MeterSettings::kMinEditorHeight);
     CHECK (s == s.sanitised());
 }
 

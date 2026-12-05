@@ -35,20 +35,21 @@ struct Layout
     }
 };
 
-fw::EditorOptions editorOptions (const PluginProcessor& processor)
+fw::EditorOptions editorOptions (PluginProcessor& processor)
 {
-    const auto settings = processor.getSettings();
+    using fw::state::EditorState;
+    const auto editor = processor.editorState().get();
     fw::EditorOptions options;
-    options.width = settings.editorWidth;
-    options.height = settings.editorHeight;
-    options.minWidth = meter::MeterSettings::kMinEditorWidth;
-    options.minHeight = meter::MeterSettings::kMinEditorHeight;
-    options.maxWidth = options.maxHeight = meter::MeterSettings::kMaxEditorSize;
+    options.width = editor.width;
+    options.height = editor.height;
+    options.minWidth = EditorState::kMinWidth;
+    options.minHeight = EditorState::kMinHeight;
+    options.maxWidth = options.maxHeight = EditorState::kMaxSize;
     options.fontData = BinaryData::RobotoVariableFont_wdthwght_ttf;
     options.fontDataSize = BinaryData::RobotoVariableFont_wdthwght_ttfSize;
     options.fontSize = kFontSize;
-    options.savedLayout = processor.getGuiLayout();
-    options.keyboardFocus = settings.allowKeyboardInput;
+    options.savedLayout = juce::String::fromUTF8 (editor.layout.c_str());
+    options.keyboardFocus = editor.allowKeyboardInput;
     // Resize diagnostics, e.g. SIMPLEMETER3_FRAME_LOG=/tmp/frames.log (prefix: PluginIdentity.h)
     options.frameLogPath = identity::environmentVariable ("FRAME_LOG");
     return options;
@@ -59,7 +60,7 @@ fw::EditorOptions editorOptions (const PluginProcessor& processor)
 PluginEditor::PluginEditor (PluginProcessor& p)
     : ImGuiEditorHost (p, editorOptions (p)), processor (p), meterUi (p.getMeters())
 {
-    setFrameRateCap (p.getSettings().frameRateCap);
+    setFrameRateCap (p.meterSettings().get().frameRateCap);
     startRendering(); // last: drawFrame() may run from here on
 }
 
@@ -70,48 +71,48 @@ PluginEditor::~PluginEditor()
 
 void PluginEditor::editorResized (int width, int height)
 {
-    processor.updateSettings ([width, height] (meter::MeterSettings& s) {
-        s.editorWidth = width;
-        s.editorHeight = height;
+    processor.editorState().update ([width, height] (fw::state::EditorState& s) {
+        s.width = width;
+        s.height = height;
     });
 }
 
 void PluginEditor::layoutChanged (const juce::String& iniText)
 {
-    processor.setGuiLayout (iniText);
+    processor.editorState().update ([&iniText] (fw::state::EditorState& s) { s.layout = iniText.toStdString(); });
 }
 
 //==============================================================================
 void PluginEditor::drawFrame()
 {
-    fw::ui::SettingsEdit<meter::MeterSettings> edit { processor.getSettings() };
+    fw::ui::SettingsEdit<meter::MeterSettings> meterEdit { processor.meterSettings().get() };
+    fw::ui::SettingsEdit<fw::state::EditorState> editorEdit { processor.editorState().get() };
 
-    if (const fw::ui::MainWindow window { identity::mainWindowTitle(), edit.value.autoHideTabBar, kMainWindowMinSize })
+    if (const fw::ui::MainWindow window { identity::mainWindowTitle(), editorEdit.value.showTabBar, kMainWindowMinSize })
     {
-        drawMainMenuBar (edit, meterUi);
-        meterUi.drawDialogs (edit);
+        drawMainMenuBar (editorEdit, meterUi);
+        meterUi.drawDialogs (meterEdit);
 
         const auto layout = Layout::compute (ImGui::GetContentRegionAvail());
-        meterUi.drawMeter (meter::MeterSection::input, layout.meter, edit.value);
+        meterUi.drawMeter (meter::MeterSection::input, layout.meter, meterEdit.value);
         ImGui::SameLine();
         drawCentrePanel (layout.centre);
         ImGui::SameLine();
-        meterUi.drawMeter (meter::MeterSection::output, layout.meter, edit.value);
+        meterUi.drawMeter (meter::MeterSection::output, layout.meter, meterEdit.value);
         drawBottomPanel (layout.bottom);
     }
 
-    setKeyboardInputAllowed (edit.value.allowKeyboardInput);
-    setFrameRateCap (edit.value.frameRateCap);
+    setKeyboardInputAllowed (editorEdit.value.allowKeyboardInput);
+    setFrameRateCap (meterEdit.value.frameRateCap);
 
-    if (edit.changed)
-    {
-        processor.updateSettings ([&edit] (meter::MeterSettings& s) {
-            const int w = s.editorWidth, h = s.editorHeight; // owned by editorResized() on the message thread
-            s = edit.value;
-            s.editorWidth = w;
-            s.editorHeight = h;
+    if (meterEdit.changed)
+        processor.meterSettings().set (meterEdit.value);
+
+    if (editorEdit.changed) // only the preferences: size and layout are written elsewhere
+        processor.editorState().update ([&editorEdit] (fw::state::EditorState& s) {
+            s.showTabBar = editorEdit.value.showTabBar;
+            s.allowKeyboardInput = editorEdit.value.allowKeyboardInput;
         });
-    }
 }
 
 void PluginEditor::drawCentrePanel (const ImVec2& size)

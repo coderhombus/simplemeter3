@@ -1,5 +1,6 @@
 #pragma once
 
+#include "framework/state/KeyValues.h"
 #include "meter/dsp/LevelMeter.h"
 #include "meter/dsp/MeterScale.h"
 
@@ -15,31 +16,26 @@
 namespace asx::meter
 {
 
-/**
-    Non-automatable plugin state: meter measurement and display settings plus editor
-    preferences. Saved with the session/preset (see PluginProcessor::getStateInformation).
-
-    Plain C++ so validation and (de)serialisation are unit tested without JUCE: the
-    processor maps the key/value pairs onto XML attributes.
-
-    To add a setting: add the field, clamp it in sanitised(), and add one line to each of
-    toKeyValues() and fromKeyValues(). Missing keys keep their defaults, so older states load.
-*/
 /** Bar shown next to the channel bars for loudness. */
 enum class LoudnessBar : int { Off = 0, Momentary = 1, ShortTerm = 2, Integrated = 3 };
 
 /** Tabs of the Meter Settings dialog; each can be reset to its defaults on its own. */
 enum class SettingsGroup : int { Measurement, Readouts, Holds, Playback, Scale, Display };
 
+/**
+    The metering feature's settings: measurement, readouts, holds, playback resets, scale and
+    meter frame rate. Not automatable (they change what is shown, not the audio); saved with
+    the session as the "MeterSettings" section (see fw::state::PluginStateSerializer).
+    Editor size, layout and preferences are fw::state::EditorState.
+
+    Plain C++, so validation and (de)serialisation are unit-tested without JUCE.
+
+    To add a setting: add the field, clamp it in sanitised(), add one line to each of
+    toKeyValues() and fromKeyValues(), and add it to its group in resetGroup().
+    Missing keys keep their defaults.
+*/
 struct MeterSettings
 {
-    /** Bump when the meaning of an existing key changes (adding keys does not need a bump). */
-    static constexpr int kVersion = 1;
-
-    static constexpr int kMinEditorWidth  = 400;
-    static constexpr int kMinEditorHeight = 300;
-    static constexpr int kMaxEditorSize   = 4096;
-
     static constexpr float kHoldInfinite = -1.0f;
     /** Hold times offered in the UI (seconds; kHoldInfinite = until reset). */
     static constexpr float kHoldChoices[] = { 0.5f, 1.0f, 2.0f, 3.0f, 5.0f, 10.0f, kHoldInfinite };
@@ -82,12 +78,6 @@ struct MeterSettings
     float scaleTextPercent = 100.0f; // size of the scale's dB values (font and axis width)
     static constexpr float kMinScaleTextPercent = 60.0f, kMaxScaleTextPercent = 160.0f;
 
-    // Editor
-    bool autoHideTabBar = true; ///< "Show Tab Bar" menu item (true: auto-hide, false: no tab bar)
-    bool allowKeyboardInput = true;
-    int editorWidth = 768;
-    int editorHeight = 512;
-
     MeterSettings sanitised() const noexcept
     {
         MeterSettings s = *this;
@@ -109,8 +99,6 @@ struct MeterSettings
         s.holdLoudnessSeconds = nearestHold (s.holdLoudnessSeconds);
         if (std::find (std::begin (kFrameRateChoices), std::end (kFrameRateChoices), s.frameRateCap) == std::end (kFrameRateChoices))
             s.frameRateCap = 0;
-        s.editorWidth  = std::clamp (s.editorWidth,  kMinEditorWidth,  kMaxEditorSize);
-        s.editorHeight = std::clamp (s.editorHeight, kMinEditorHeight, kMaxEditorSize);
         return s;
     }
 
@@ -153,7 +141,7 @@ struct MeterSettings
         }
     }
 
-    /** Every meter setting (all dialog tabs); editor preferences (menu items, size) are kept. */
+    /** Every meter setting (all dialog tabs). */
     void resetMeterSettings() noexcept
     {
         for (auto g : { SettingsGroup::Measurement, SettingsGroup::Readouts, SettingsGroup::Holds,
@@ -180,7 +168,7 @@ struct MeterSettings
     float rmsHold() const noexcept      { return holdRms ? (independentHolds ? holdRmsSeconds : holdSeconds) : 0.0f; }
     float loudnessHold() const noexcept { return holdLoudness ? (independentHolds ? holdLoudnessSeconds : holdSeconds) : 0.0f; }
 
-    std::vector<std::pair<std::string, double>> toKeyValues() const
+    fw::state::KeyValues toKeyValues() const
     {
         return {
             { "rmsWindowMs",        rmsWindowMs },
@@ -191,8 +179,6 @@ struct MeterSettings
             { "tickStepDb",         tickStepDb },
             { "showTickLabels",     showTickLabels ? 1.0 : 0.0 },
             { "scaleTextPercent",   scaleTextPercent },
-            { "autoHideTabBar",     autoHideTabBar ? 1.0 : 0.0 },
-            { "allowKeyboardInput", allowKeyboardInput ? 1.0 : 0.0 },
             { "rmsHistory",         static_cast<double> (static_cast<int> (rmsHistory)) },
             { "truePeakInput",      truePeakInput ? 1.0 : 0.0 },
             { "truePeakOutput",     truePeakOutput ? 1.0 : 0.0 },
@@ -220,19 +206,19 @@ struct MeterSettings
             { "resetHoldsOnPlayback", resetHoldsOnPlayback ? 1.0 : 0.0 },
             { "resetLoudnessOnPlayback", resetLoudnessOnPlayback ? 1.0 : 0.0 },
             { "frameRateCap",       static_cast<double> (frameRateCap) },
-            { "editorWidth",        editorWidth },
-            { "editorHeight",       editorHeight },
         };
     }
 
     /** Builds settings from a lookup; missing or non-finite values keep their defaults.
         The result is always sanitised. */
-    static MeterSettings fromKeyValues (const std::function<std::optional<double> (std::string_view)>& lookup)
+    static MeterSettings fromKeyValues (const fw::state::KeyLookup& lookup)
     {
         MeterSettings s;
 
         auto get = [&lookup] (std::string_view key) -> std::optional<double>
         {
+            if (! lookup)
+                return std::nullopt;
             if (auto v = lookup (key); v && std::isfinite (*v))
                 return v;
             return std::nullopt;
@@ -255,8 +241,6 @@ struct MeterSettings
         readFloat ("tickStepDb", s.tickStepDb);
         readBool  ("showTickLabels", s.showTickLabels);
         readFloat ("scaleTextPercent", s.scaleTextPercent);
-        readBool  ("autoHideTabBar", s.autoHideTabBar);
-        readBool  ("allowKeyboardInput", s.allowKeyboardInput);
         if (auto v = get ("rmsHistory"))
             s.rmsHistory = std::lround (*v) == static_cast<long> (dsp::RmsHistory::Millisecond) ? dsp::RmsHistory::Millisecond
                                                                                                : dsp::RmsHistory::Exact;
@@ -290,8 +274,6 @@ struct MeterSettings
         readBool  ("resetHoldsOnPlayback", s.resetHoldsOnPlayback);
         readBool  ("resetLoudnessOnPlayback", s.resetLoudnessOnPlayback);
         readInt   ("frameRateCap", s.frameRateCap);
-        readInt   ("editorWidth", s.editorWidth);
-        readInt   ("editorHeight", s.editorHeight);
 
         return s.sanitised();
     }
