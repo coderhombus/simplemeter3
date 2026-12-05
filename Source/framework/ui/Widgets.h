@@ -36,6 +36,9 @@ bool valueContextMenu (const char* menuId, float& value, float minValue, float m
         fw::ui::SettingsForm form ("meterSettings");
         changed |= form.slider ("Window", value, 1.0f, 5000.0f, "%.1f ms", ImGuiSliderFlags_Logarithmic);
         changed |= form.choice ("Mode", mode, kModes, 2);
+
+    Threads and lifetime: render thread; a local where the form is drawn (its state lives in
+    ImGui's storage, so nothing needs to be kept between frames).
 */
 class SettingsForm
 {

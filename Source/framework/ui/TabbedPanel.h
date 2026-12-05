@@ -40,6 +40,9 @@ public:
     first frame to restore the selection, and updated when the user picks another tab, so it
     survives closing the editor. Tabs are referenced, not owned: keep them alive as long as the
     panel. add() before the first draw().
+
+    Threads: add() while building the editor (message thread, before rendering starts); draw()
+    on the render thread. Owned by the editor (a member).
 */
 class TabbedPanel
 {

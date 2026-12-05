@@ -83,7 +83,7 @@ juce_plugin({
 
     -- Project sources (compiled with warnings) and the bundled Dear ImGui / ImPlot /
     -- imgui-knobs (compiled without, see Source/third_party/VENDORED.md).
-    sources             = {"Source/app/**.cpp", "Source/features/**.cpp", "Source/framework/**.cpp", "Source/meter/**.cpp"},
+    sources             = {"Source/app/**.cpp", "Source/dsp/**.cpp", "Source/features/**.cpp", "Source/framework/**.cpp", "Source/meter/**.cpp"},
     third_party_sources = {"Source/third_party/**.cpp"},
     headers             = {"Source/**.h"},
     includedirs         = {"Source"},
@@ -93,7 +93,7 @@ juce_plugin({
 })
 
 ------------------------------------------------------------------------------
--- Unit tests for the JUCE-independent code (Source/meter/dsp, meter settings).
+-- Unit tests for the JUCE-independent code (Source/dsp, Source/meter/dsp, settings, state).
 -- No JUCE needed:   xmake build simplemeter3_Tests && xmake run simplemeter3_Tests
 -- or:               xmake test
 -- Thread sanitizer: xmake f -m debug --policies=build.sanitizer.thread && xmake test
@@ -102,7 +102,8 @@ target("simplemeter3_Tests")
     set_kind("binary")
     set_default(false)
     set_languages("c++20")
-    add_files("tests/framework/TestMain.cpp", "tests/framework/state/*.cpp", "tests/meter/*.cpp")
+    add_files("tests/framework/TestMain.cpp", "tests/framework/state/*.cpp", "tests/meter/*.cpp", "tests/dsp/*.cpp")
+    add_files("Source/dsp/*.cpp", "Source/meter/dsp/*.cpp") -- the JUCE-free DSP under test
     add_includedirs("Source", "tests")
     if is_plat("windows") then
         add_cxflags("/W4")
@@ -121,7 +122,7 @@ target("simplemeter3_Bench")
     set_kind("binary")
     set_default(false)
     set_languages("c++20")
-    add_files("tests/bench/*.cpp")
+    add_files("tests/bench/*.cpp", "Source/dsp/*.cpp", "Source/meter/dsp/*.cpp")
     add_includedirs("Source")
     if not is_plat("windows") then
         add_syslinks("pthread")

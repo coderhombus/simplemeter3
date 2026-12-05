@@ -71,15 +71,18 @@ xmake test                                    # unit tests (no JUCE needed, a fe
 xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests
 ```
 
-- `simplemeter3_Tests` (`tests/meter/`) covers the JUCE-independent code in `Source/meter/dsp`
-  and the meter settings: RMS and peak measurement (exact and 1 ms histories), non-finite input,
+- `simplemeter3_Tests` (`tests/meter/`, `tests/dsp/`, `tests/framework/state/`) covers the
+  JUCE-independent code in `Source/dsp`, `Source/meter/dsp`, the meter settings and the
+  editor state: RMS and peak measurement (exact and 1 ms histories), non-finite input,
   window changes, block-size independence, dB mapping, ticks, readouts, ballistics, holds and
   settings validation; K-weighting coefficients, EBU Tech 3341 (cases 1-5 at 44.1-192 kHz)
   and Tech 3342 (LRA cases 1-4), channel weights, true peak (BS.1770 Annex 2; SIMD path
   identical to the scalar one). It includes a
   stress test of the audio/UI thread interface; run it under ThreadSanitizer with
   `xmake f -m debug --policies=build.sanitizer.thread && xmake test`.
-- `simplemeter3_HostTests` (`tests/app/`, `tests/meter/ui/`, `tests/framework/*Tests.cpp`) runs the real processor and editor, the framework widgets and the meter UI headlessly: bus layouts
+- `simplemeter3_HostTests` (`tests/app/`, `tests/features/`, `tests/meter/ui/`,
+  `tests/framework/*Tests.cpp`) runs the real processor and editor, the channel strip, the
+  framework (parameters, processing chain, tabs, widgets) and the meter UI headlessly: bus layouts
   (5.1, 7.1.4, ambisonic, 64 discrete; 65 refused), layout names and loudness weights,
   `processBlock` metering, reset on playback start (fake play head), no allocation in
   `processBlock` with every feature on, concurrent UI reads, state save/load (including
@@ -156,10 +159,52 @@ DAWs built with Apple's hardened runtime (Logic Pro, Ableton Live, …) don't al
 debuggers at all. Use REAPER, Bitwig, or JUCE's own AudioPluginHost
 (`/Applications/JUCE/extras/AudioPluginHost`, build it once with Projucer or CMake).
 
-## How the code is organised
+## Architecture
 
-The code is in three layers; dependencies point only downwards (`app` → `meter` →
-`framework`). `framework/` has no metering code, so a new plugin can start from it.
+The plugin is a template: most of the code is meant to be reused by the next plugin, and
+the parts that are SimpleMeter3's own are kept apart.
+
+```
+            app/          this plugin: processor, editor, menu, parameter list (composition only)
+          /   |   \
+  features/   |   meter/   features: channel strip (gain, Plugin Bypass), its UI tab
+          \   |   /   \    meter: metering, settings, meter UI
+           framework/   dsp/      framework: editor host, ImGui, parameters, state, processing chain
+               |                  dsp: shared DSP building blocks (K-weighting, loudness window)
+          third_party/            Dear ImGui, ImPlot, imgui-knobs
+```
+
+Dependencies point only downwards: `framework/` and `dsp/` know nothing about metering,
+features or the app, and `features/` and `meter/` don't know each other. A new plugin keeps
+`framework/`, `dsp/` and `features/`, and replaces `app/` and (usually) `meter/`. To check
+the rule after a change:
+`grep -rn '#include "\(app\|meter\|features\)/' Source/framework Source/dsp` prints nothing.
+
+**Audio path** (`PluginProcessor::processBlock`):
+
+```
+input meter -> channel strip: input gain -> [core: this plugin's features] -> output gain -> Plugin Bypass -> output meter
+```
+
+Host Bypass (the host's own button) skips the strip: the input passes through, delayed by
+the reported latency. See *Processing* below.
+
+**Editor frame** (`PluginEditor::drawFrame`, render thread, once per display refresh):
+copy the settings and editor state out of their stores; draw the main window (meters, the
+bottom panel's selected tab, menus, the Meter Settings dialog); commit what changed back to
+the stores once. Parameter edits don't touch the APVTS on the render thread: they are queued
+(`fw::params::ParameterGestureQueue`) and handed to the host on the message thread, in order.
+
+**Threads.** Every class says in its header comment which threads may call it and who owns
+it. The overall split:
+
+| Thread | Runs | Talks to the others through |
+| --- | --- | --- |
+| Message | construction, `prepareToPlay`, state save/load, host parameter changes, editor open/close and window events | `StateStore` (short lock), parameter gestures (from the render thread) |
+| Audio | `processBlock`: meters and the channel strip. No locks, no allocation (tested) | atomics only: parameters (APVTS), meter outputs and requests in `MeterEngine` |
+| Render (JUCE's OpenGL thread) | all ImGui / ImPlot drawing, user input handling | lock-free meter reads; `StateStore` copies; the gesture queue |
+
+## How the code is organised
 
 ```
 Source/
@@ -170,6 +215,10 @@ Source/
     PluginEditor.*              the window: lays out panels, commits settings once per frame
     MainMenuBar.*               menu order: meter items, editor preferences, Help
     Parameters.h                the plugin's automatable parameters, one list
+  dsp/                          shared DSP building blocks, no JUCE (namespace asx::dsp)
+    KWeighting.*                BS.1770 K-weighting filter: coefficients per rate, state per channel
+    LoudnessWindow.*            sliding momentary / short-term loudness from ~10 ms ticks
+    Lufs.h                      energy -> LUFS, "no value"
   features/                     reusable processing features (namespace asx::features)
     channelstrip/ChannelStrip.* the shared strip around an insert slot for the plugin's core:
                                 input gain -> [core] -> output gain -> Plugin Bypass (pimpl)
@@ -208,10 +257,10 @@ Source/
     ChannelLayoutInfo.*         host layout -> channel names and BS.1770 loudness weights
     MeterSettings.h             the meter's saved, non-automatable settings + validation (no JUCE)
     MeterHoldState.h            max readouts that survive closing the editor
-    dsp/MeterEngine.h           one meter: level + true peak + loudness, lock-free audio <-> UI
-    dsp/LevelMeter.h            peak + RMS (sliding window, exact or 1 ms history; exponential)
-    dsp/TruePeakDetector.h      BS.1770 4x oversampled true peak (SSE2 / NEON / scalar)
-    dsp/LoudnessMeter.h         K-weighting, M/S/I, LRA (gating histograms; no allocation)
+    dsp/MeterEngine.*           one meter: level + true peak + loudness, lock-free audio <-> UI
+    dsp/LevelMeter.*            peak + RMS (sliding window, exact or 1 ms history; exponential)
+    dsp/TruePeakDetector.*      BS.1770 4x oversampled true peak (SSE2 / NEON / scalar)
+    dsp/LoudnessMeter.*         M/S/I, LRA on top of asx::dsp (gating histograms; no allocation)
     dsp/MeterScale.h            dB mapping, ticks, readouts, ballistics (no JUCE)
     ui/MeterUi.*                editor side: both views, dialog, menu items; resets act on both
     ui/MeterView.*              draws one meter with ImPlot
@@ -223,6 +272,7 @@ tests/
                                 parameter, processing and tab tests
   features/                     channel strip: insert slot, latency, both bypasses
   framework/state/              EditorState and StateStore unit tests (no JUCE)
+  dsp/                          unit tests of the shared DSP (no JUCE)
   meter/                        unit tests (no JUCE); meter/ui: headless ImGui tests
   app/                          host tests: real processor and editor
   bench/                        metering benchmark
@@ -230,7 +280,7 @@ tests/
 ```
 
 Conventions: namespaces follow the folders; includes are relative to `Source/`
-(`"meter/dsp/LevelMeter.h"`); `meter/dsp` and `meter/MeterSettings.h` don't use JUCE, so
+(`"meter/dsp/LevelMeter.h"`); `dsp/`, `meter/dsp` and `meter/MeterSettings.h` don't use JUCE, so
 the unit tests build without it. The plugin is named only in `xmake.lua` and
 `app/PluginIdentity.h`.
 
@@ -292,9 +342,36 @@ Missing sections and keys load as defaults; values are validated on load. There 
 migration from older formats (the plugin is unreleased): bump the version in
 `app/PluginProcessor.cpp` when the meaning of a saved key changes.
 
-Threads: the audio thread only touches `MeterEngine::process()` and the playback-reset check; the editor reads meters
-lock-free and changes settings through atomics; ImGui runs entirely on JUCE's OpenGL
-render thread.
+Header-only code is kept for templates, small value types and hot inline helpers
+(`meter/dsp/MeterScale.h`, `framework/params/ParameterRef.h`, `framework/ui/Scoped.h`);
+everything else is a `.h` / `.cpp` pair named after its main class.
+
+## Starting a new plugin from this template
+
+1. **Identity** (`xmake.lua`): `plugin_name`, `product_name`, `company`, `bundle_id`, and
+   a new `plugin_code` (keep `manufacturer_code` for plugins of the same company). Hosts
+   identify plugins by these codes, so a copy that keeps SimpleMeter3's `Gqc3` would replace
+   it in sessions; the build only refuses JUCE's own placeholders (`Manu` / `Abcd`).
+   `app/PluginIdentity.h` derives the window title, state tag and environment-variable
+   prefix from the name.
+2. **Remove what is SimpleMeter3's**: `Source/meter/` and `tests/meter/` (and the meter
+   members, menu items and state section in `app/`), unless the new plugin meters too.
+   Keep `framework/`, `dsp/`, `features/`.
+3. **Processing**: add the plugin's features to `core` in the `PluginProcessor` constructor
+   (*Processing* above); add their specs to `app/Parameters.h`. The channel strip stays
+   around them.
+4. **UI**: one `fw::ui::PanelTab` per page of controls, added to `bottomPanel` in
+   `PluginEditor`; the plugin's main view goes where the meters are drawn in `drawFrame`.
+   Menu items in `app/MainMenuBar`.
+5. **Saved state**: non-automatable settings as a struct with `sanitised()`,
+   `toKeyValues()`, `fromKeyValues()` (see `meter/MeterSettings.h`) in a `StateStore`,
+   registered with the `PluginStateSerializer` in the processor constructor. Keep
+   `kStateVersion` at 1 until the plugin is released.
+6. **Tests**: keep `tests/framework/`, `tests/dsp/`, `tests/features/`; adapt `tests/app/`
+   (layouts, state round trip, `processBlock` allocation test); add DSP tests in the style of
+   `tests/features/ChannelStripTests.cpp`.
+7. **Manual checks**: start a new `tests/MANUAL.md` from the generic rows (editor lifecycle,
+   resizing, keyboard focus, automation, both bypasses, state save/load).
 
 ## How the build is organised
 

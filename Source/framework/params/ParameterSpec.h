@@ -22,6 +22,8 @@
 
     IDs and version hints are permanent once released: hosts store automation and sessions by
     them. Add a parameter with the current version; never rename or reuse an ID.
+
+    Specs are immutable values, usually function-local statics: read from any thread.
 */
 namespace asx::fw::params
 {

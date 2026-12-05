@@ -8,6 +8,9 @@
     Value <-> text conversions for float parameters. They become the parameter's
     stringFromValue / valueFromString functions, so the host, the plugin's own controls and
     typed entry all show and parse the same text.
+
+    Threads: the functions are pure (no shared state); JUCE and hosts call them from any
+    non-audio thread (message thread, host threads, the render thread through the controls).
 */
 namespace asx::fw::params
 {

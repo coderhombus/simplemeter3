@@ -13,6 +13,8 @@ namespace asx::fw::ui
 
     title: give it a stable "###id" so the saved dock layout doesn't depend on the visible name.
     showTabBar: the dock's tab bar appears behind a small triangle (auto-hide); false removes it.
+
+    Threads and lifetime: render thread; a local of the frame function.
 */
 class MainWindow
 {

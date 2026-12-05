@@ -10,7 +10,9 @@ namespace asx::meter
 {
 
 /** What the meters need to know about the bus layout: per-channel loudness weights and
-    short display names. Fixed size, so it can be copied without allocation. */
+    short display names. Fixed size, so it can be copied without allocation.
+    A value type: built on the message thread by describeLayout() (MeterSection::prepare),
+    copied to the editor through MeterSection::getLayoutInfo(). */
 struct ChannelLayoutInfo
 {
     int numChannels = 0;

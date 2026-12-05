@@ -18,6 +18,9 @@ namespace gainSpecs
 /**
     A gain stage: one dB parameter, smoothed (20 ms) to avoid zipper noise. The same class is
     used for input and output gain, each with its own spec. Costs nothing at 0 dB.
+
+    Threads and lifetime: as fw::Feature (bind/prepare: message thread; process: audio
+    thread, reading the parameter lock-free). Owned by features::ChannelStrip.
 */
 class GainFeature final : public fw::Feature
 {

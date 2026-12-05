@@ -11,6 +11,8 @@
 
         if (const fw::ui::Popup popup { "##menu" })
             ImGui::MenuItem ("Reset");  // EndPopup() runs only if the popup is open
+
+    Threads: the render thread (the thread of the current ImGui context); locals of one frame.
 */
 namespace asx::fw::ui
 {

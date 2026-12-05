@@ -51,7 +51,7 @@ private:
     Control groups side by side, left to right, in the order added, filling the space it is
     given (typically a tab's content); a horizontal scrollbar appears when they don't fit.
     Groups are referenced, not owned: keep them alive as long as the row (e.g. as members
-    next to it).
+    next to it). Render thread only.
 */
 class ControlRow
 {

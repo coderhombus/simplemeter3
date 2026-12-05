@@ -6,7 +6,7 @@
 #include <random>
 #include <vector>
 
-using asx::meter::dsp::KWeighting;
+using asx::dsp::KWeighting;
 using asx::meter::dsp::LoudnessMeter;
 using asx::meter::dsp::TruePeakDetector;
 
@@ -153,11 +153,11 @@ TEST_CASE ("Loudness: histogram gating matches an exact block-list reference")
     for (size_t i = 3; i < sub.size(); ++i)
         blocks.push_back ((sub[i] + sub[i - 1] + sub[i - 2] + sub[i - 3]) / 4.0);
     double sum = 0; int n = 0;
-    for (double z : blocks) if (LoudnessMeter::energyToLufs (z) > -70.0) { sum += z; ++n; }
-    const double gate = LoudnessMeter::energyToLufs (sum / n) - 10.0;
+    for (double z : blocks) if (asx::dsp::energyToLufs (z) > -70.0) { sum += z; ++n; }
+    const double gate = asx::dsp::energyToLufs (sum / n) - 10.0;
     sum = 0; n = 0;
-    for (double z : blocks) if (LoudnessMeter::energyToLufs (z) > gate) { sum += z; ++n; }
-    const double reference = LoudnessMeter::energyToLufs (sum / n);
+    for (double z : blocks) if (asx::dsp::energyToLufs (z) > gate) { sum += z; ++n; }
+    const double reference = asx::dsp::energyToLufs (sum / n);
 
     CHECK_NEAR (m.getResults().integrated, reference, 0.05);
 }
@@ -200,7 +200,7 @@ TEST_CASE ("Loudness: momentary / short-term update every 10 ms and match a slid
             {
                 double sum = 0.0;
                 for (std::size_t i = energy.size() - n; i < energy.size(); ++i) sum += energy[i];
-                return LoudnessMeter::energyToLufs (sum / static_cast<double> (n));
+                return asx::dsp::energyToLufs (sum / static_cast<double> (n));
             };
             const auto mWindow = static_cast<std::size_t> (fs * 0.4), sWindow = static_cast<std::size_t> (fs * 3.0);
             if (energy.size() >= sWindow)

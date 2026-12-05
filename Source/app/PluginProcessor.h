@@ -12,6 +12,21 @@
 
 namespace asx::app
 {
+/**
+    SimpleMeter3's AudioProcessor: composition only. It owns
+    - the meters (meter::MeterSection), reading the input before the channel strip and the
+      output after it;
+    - the channel strip (features::ChannelStrip) and this plugin's own processing, `core`,
+      which runs in the strip's insert slot (empty: SimpleMeter3 only measures);
+    - the parameters (APVTS, built from app/Parameters.h) and Host Bypass;
+    - the saved non-parameter state: meter settings and editor state (StateStores), written
+      and read by one versioned PluginStateSerializer.
+
+    Threads: JUCE's contract. prepareToPlay / releaseResources / state save and load on the
+    message thread (or the host's equivalent), never concurrently with processBlock;
+    processBlock on the audio thread, lock-free and allocation-free (see tests/app). The
+    editor reaches the meters and stores through the accessors below.
+*/
 class PluginProcessor : public juce::AudioProcessor
 {
 public:

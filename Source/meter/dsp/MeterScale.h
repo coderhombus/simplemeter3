@@ -12,6 +12,9 @@
 
     Everything here works in dB. Measured values are never modified; mapping and
     ballistics only decide how they are drawn.
+
+    Header-only on purpose: small value types and inline helpers called per bar and per frame.
+    Threads: pure functions, and value types owned by their user (MeterView, render thread).
 */
 namespace asx::meter::dsp
 {

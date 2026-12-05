@@ -19,6 +19,9 @@ namespace bypassSpecs
     dry input (latency-aligned, see FeatureChain). Separate from the host's bypass, which
     switches the whole plugin off; this one keeps the plugin running (meters, latency), and is
     the place for comparison features such as gain matching. Put it last in the chain.
+
+    Threads and lifetime: as fw::Feature (bind/prepare: message thread; process: audio
+    thread). Owned by features::ChannelStrip.
 */
 class BypassFeature final : public fw::Feature
 {
