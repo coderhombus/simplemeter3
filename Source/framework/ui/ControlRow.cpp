@@ -1,4 +1,4 @@
-#include "ControlPanel.h"
+#include "ControlRow.h"
 
 #include "framework/ui/ParameterControls.h"
 #include "framework/ui/Scoped.h"
@@ -31,9 +31,9 @@ void ParameterGroup::draw (ParameterControls& controls)
     }
 }
 
-void ControlPanel::draw (ParameterControls& controls, const ImVec2& size)
+void ControlRow::draw (ParameterControls& controls, const ImVec2& size)
 {
-    const Child panel ("##controlPanel", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    const Child panel ("##controlRow", size, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     if (! panel)
         return;
 

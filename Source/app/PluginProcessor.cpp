@@ -40,12 +40,16 @@ PluginProcessor::PluginProcessor()
             const auto editor = editorStateStore.get();
             fw::state::PluginStateSerializer::writeKeyValues (xml, editor.toKeyValues());
             xml.setAttribute ("layout", juce::String::fromUTF8 (editor.layout.c_str()));
+            xml.setAttribute ("bottomTab", juce::String::fromUTF8 (editor.bottomTab.c_str()));
         },
         [this] (const juce::XmlElement* xml)
         {
             auto editor = fw::state::EditorState::fromKeyValues (fw::state::PluginStateSerializer::lookupIn (xml));
             if (xml != nullptr)
+            {
                 editor.layout = xml->getStringAttribute ("layout").toStdString();
+                editor.bottomTab = xml->getStringAttribute ("bottomTab").toStdString();
+            }
             editorStateStore.set (std::move (editor));
         });
 }

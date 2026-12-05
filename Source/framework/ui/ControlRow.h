@@ -10,7 +10,7 @@ namespace asx::fw::ui
 class ParameterControls;
 
 /**
-    One titled group of controls in a ControlPanel (e.g. "Input" with a gain knob).
+    One titled group of controls in a ControlRow (e.g. "Input" with a gain knob).
     Render thread only. Write one for custom layouts; ParameterGroup covers the plain case.
 */
 class ControlGroup
@@ -48,12 +48,12 @@ private:
 };
 
 /**
-    The bottom panel: control groups side by side, left to right, in the order added; a
-    horizontal scrollbar appears when they don't fit. Adding a feature's controls is one add().
-    Groups are referenced, not owned: keep them alive as long as the panel (e.g. as members
+    Control groups side by side, left to right, in the order added, filling the space it is
+    given (typically a tab's content); a horizontal scrollbar appears when they don't fit.
+    Groups are referenced, not owned: keep them alive as long as the row (e.g. as members
     next to it).
 */
-class ControlPanel
+class ControlRow
 {
 public:
     void add (ControlGroup& group) { groups.push_back (&group); }

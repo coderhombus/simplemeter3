@@ -199,6 +199,7 @@ TEST_CASE ("Host: state round trip (parameters, meter settings, editor state)")
         e.showTabBar = false;
         e.allowKeyboardInput = false;
         e.layout = "[Window][###main]\nPos=0,0\n\xc2\xb7 unicode survives\n";
+        e.bottomTab = "channelStrip";
     });
 
     juce::MemoryBlock state;

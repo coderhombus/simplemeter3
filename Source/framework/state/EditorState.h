@@ -23,6 +23,7 @@ struct EditorState
     bool showTabBar = true;          ///< dock tab bar behind a small triangle (false: none)
     bool allowKeyboardInput = true;  ///< window may take keyboard focus for typing values
     std::string layout;              ///< Dear ImGui ini text (dock layout); stored as text, not a key/value
+    std::string bottomTab;           ///< id() of the bottom panel's selected tab; stored as text
 
     EditorState sanitised() const
     {
@@ -42,7 +43,8 @@ struct EditorState
         };
     }
 
-    /** Missing values keep their defaults; the result is sanitised. `layout` is not included. */
+    /** Missing values keep their defaults; the result is sanitised. The text fields (layout,
+        bottomTab) are not included. */
     static EditorState fromKeyValues (const KeyLookup& lookup)
     {
         EditorState s;

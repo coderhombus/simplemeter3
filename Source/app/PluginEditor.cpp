@@ -22,7 +22,7 @@ const ImVec2 kMainWindowMinSize { 364.0f, 280.0f }; // fits inside the editor's 
 struct Layout
 {
     static constexpr float kMeterWidth = 120.0f; // fixed: more channels make the bars narrower, not the meter wider
-    static constexpr float kBottomHeight = 120.0f;
+    static constexpr float kBottomHeight = 148.0f; // tab bar + one row of knobs
 
     ImVec2 meter, centre, bottom;
 
@@ -61,9 +61,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     : ImGuiEditorHost (p, editorOptions (p)), processor (p), meterUi (p.getMeters()),
       parameterControls (p, parameterGestures())
 {
-    bottomPanel.add (inputGroup);
-    bottomPanel.add (outputGroup);
-    bottomPanel.add (bypassGroup);
+    channelStripUi.addTabsTo (bottomPanel);
 
     setFrameRateCap (p.meterSettings().get().frameRateCap);
     startRendering(); // last: drawFrame() may run from here on
@@ -104,7 +102,7 @@ void PluginEditor::drawFrame()
         drawCentrePanel (layout.centre);
         ImGui::SameLine();
         meterUi.drawMeter (meter::MeterSection::output, layout.meter, meterEdit.value);
-        drawBottomPanel (layout.bottom);
+        drawBottomPanel (layout.bottom, editorEdit);
     }
 
     parameterControls.endFrame();
@@ -114,10 +112,11 @@ void PluginEditor::drawFrame()
     if (meterEdit.changed)
         processor.meterSettings().set (meterEdit.value);
 
-    if (editorEdit.changed) // only the preferences: size and layout are written elsewhere
+    if (editorEdit.changed) // only what the frame edits: size and layout are written elsewhere
         processor.editorState().update ([&editorEdit] (fw::state::EditorState& s) {
             s.showTabBar = editorEdit.value.showTabBar;
             s.allowKeyboardInput = editorEdit.value.allowKeyboardInput;
+            s.bottomTab = editorEdit.value.bottomTab;
         });
 }
 
@@ -126,8 +125,9 @@ void PluginEditor::drawCentrePanel (const ImVec2& size)
     const fw::ui::Child child ("##centre", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar);
 }
 
-void PluginEditor::drawBottomPanel (const ImVec2& size)
+void PluginEditor::drawBottomPanel (const ImVec2& size, fw::ui::SettingsEdit<fw::state::EditorState>& editor)
 {
-    bottomPanel.draw (parameterControls, size);
+    fw::ui::PanelContext context { parameterControls };
+    editor.track (bottomPanel.draw (context, size, editor.value.bottomTab));
 }
 } // namespace asx::app

@@ -1,7 +1,10 @@
 #pragma once
 
 #include "framework/editor/ImGuiEditorHost.h"
-#include "framework/ui/ControlPanel.h"
+#include "features/channelstrip/ui/ChannelStripUi.h"
+#include "framework/state/EditorState.h"
+#include "framework/ui/SettingsEdit.h"
+#include "framework/ui/TabbedPanel.h"
 #include "framework/ui/ParameterControls.h"
 #include "meter/ui/MeterUi.h"
 
@@ -32,17 +35,16 @@ private:
     void layoutChanged (const juce::String& iniText) override;
 
     void drawCentrePanel (const ImVec2& size);
-    void drawBottomPanel (const ImVec2& size);
+    /** The bottom panel: a tab bar; the selected tab draws its own content. */
+    void drawBottomPanel (const ImVec2& size, fw::ui::SettingsEdit<fw::state::EditorState>& editor);
 
     PluginProcessor& processor;
     meter::MeterUi meterUi;
     fw::ui::ParameterControls parameterControls;
 
-    // Bottom panel: one group per feature, left to right.
-    fw::ui::ParameterGroup inputGroup { "Input", { { "inputGain", fw::ui::ParameterGroup::Kind::knob } } };
-    fw::ui::ParameterGroup outputGroup { "Output", { { "outputGain", fw::ui::ParameterGroup::Kind::knob } } };
-    fw::ui::ParameterGroup bypassGroup { "Bypass", { { "pluginBypass", fw::ui::ParameterGroup::Kind::toggle } }, 8.0f };
-    fw::ui::ControlPanel bottomPanel;
+    // Bottom panel: the tabs come from the modules they belong to (one line each).
+    features::ChannelStripUi channelStripUi;
+    fw::ui::TabbedPanel bottomPanel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };
