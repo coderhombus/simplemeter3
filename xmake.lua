@@ -83,7 +83,7 @@ juce_plugin({
 
     -- Project sources (compiled with warnings) and the bundled Dear ImGui / ImPlot /
     -- imgui-knobs (compiled without, see Source/third_party/VENDORED.md).
-    sources             = {"Source/app/**.cpp", "Source/framework/**.cpp", "Source/meter/**.cpp"},
+    sources             = {"Source/app/**.cpp", "Source/features/**.cpp", "Source/framework/**.cpp", "Source/meter/**.cpp"},
     third_party_sources = {"Source/third_party/**.cpp"},
     headers             = {"Source/**.h"},
     includedirs         = {"Source"},

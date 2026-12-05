@@ -32,6 +32,7 @@ public:
 
     /** Each returns true when the user changed the value this frame. */
     bool slider (const char* parameterId, float width = 0.0f);
+    /** A knob with its value underneath; the caller places it (set the cursor to centre it). */
     bool knob (const char* parameterId, float size = 0.0f);
     bool toggle (const char* parameterId);
     bool choice (const char* parameterId);

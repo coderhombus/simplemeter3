@@ -169,10 +169,15 @@ Source/
                                 editor-state stores, and registers the saved-state sections
     PluginEditor.*              the window: lays out panels, commits settings once per frame
     MainMenuBar.*               menu order: meter items, editor preferences, Help
-    Parameters.h                the plugin's automatable parameters, one list (currently none)
+    Parameters.h                the plugin's automatable parameters, one list
+  features/                     reusable processing features (namespace asx::features)
+    gain/GainFeature.*          smoothed gain stage (input gain, output gain)
+    bypass/BypassFeature.*      the plugin's own bypass: crossfade to the latency-aligned dry input
   framework/                    reusable plugin infrastructure (namespace asx::fw)
     editor/ImGuiEditorHost.*    AudioProcessorEditor hosting ImGui/ImPlot on juce::OpenGLContext:
                                 contexts, fonts, frame pacing, resize fix, frame log, lifetimes
+    processing/Feature.h        Feature interface, ProcessSpec, ProcessContext (audio + aligned dry)
+    processing/FeatureChain.*   runs features in order; latency sum; dry signal; chunking
     params/ParameterSpec.*      Float/Int/Bool/Choice specs -> JUCE parameters; LayoutBuilder
     params/Ranges.*             NormalisableRange factories: linear, skewed, logarithmic, custom
     params/Formats.*            value <-> text: plain, decibels, frequency, percent
@@ -190,6 +195,7 @@ Source/
     ui/MainWindow.*             docked main window with a menu bar
     ui/EditorMenu.*             shared menu items (editor preferences, Mouse & Keyboard help)
     ui/ParameterControls.*      slider / knob / toggle / choice bound to parameters, host gestures
+    ui/ControlPanel.*           bottom panel: ControlGroups left to right; ParameterGroup
   meter/                        the metering feature (namespace asx::meter)
     MeterSection.*              processor side: both engines, layout, transport resets, hold state
     MeterConfig.h               kMaxChannels = 64
@@ -219,6 +225,23 @@ Conventions: namespaces follow the folders; includes are relative to `Source/`
 (`"meter/dsp/LevelMeter.h"`); `meter/dsp` and `meter/MeterSettings.h` don't use JUCE, so
 the unit tests build without it. The plugin is named only in `xmake.lua` and
 `app/PluginIdentity.h`.
+
+Processing: the processor runs a `fw::FeatureChain` between the input and output meters
+(input gain, output gain, plugin bypass). To add a feature (e.g. a high-pass filter):
+
+1. `Source/features/<name>/<Name>Feature.h/.cpp`: its parameter specs, and a class deriving
+   from `fw::Feature` (`bind`, `prepare`, `process`, optionally `latencySamples`).
+2. Add its specs to `app/Parameters.h`.
+3. Add a member and one `chain.add (...)` line in `PluginProcessor`, at its place in the order.
+   The chain reports the summed latency to the host and gives every feature the dry input,
+   delayed to line up (for dry/wet, delta, bypass).
+4. Add a `fw::ui::ParameterGroup` (or your own `fw::ui::ControlGroup`) and one
+   `bottomPanel.add (...)` line in `PluginEditor`.
+5. Tests: DSP in `tests/framework/ProcessingTests.cpp` style; controls are covered by the
+   headless UI harness.
+
+The host's bypass is not the plugin's: `getBypassParameter()` is not overridden, so hosts
+bypass the whole plugin; "Plugin Bypass" is an ordinary parameter inside the chain.
 
 Parameters (automatable, host-visible) are JUCE parameters in one
 AudioProcessorValueTreeState. To add one:

@@ -31,6 +31,9 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | 22 | Meter Settings: change settings on two tabs; "Reset to Defaults" on one tab; then "Reset All" | Only the current tab resets; Reset All resets every tab (menu items and window size kept) |
 | 23 | Meter Settings > Scale > Value size 60 % and 160 % | The scale's dB values (and channel labels) change size and the scale's width follows; the readouts keep their size. dB values are dimmer than the LUFS readouts |
 | 24 | Meter Settings: tabs; sliders and button rows | Tabs in alphabetical order; every slider and button row starts at the same horizontal position |
+| 25 | Bottom panel: drag Input gain to +6 dB; Output gain to -6 dB; double-click a knob; right-click > Reset; Cmd+click and type `-3` | Output meter follows (+6 dB in, -6 dB out); double-click and Reset return to 0.0 dB; typed value applies |
+| 26 | Automation: arm Input Gain for write (REAPER: Latch), drag the knob, play back | One automation pass per drag, no stray points after release; playback moves the knob |
+| 27 | Plugin Bypass on/off while playing; then REAPER's own FX bypass | Plugin Bypass: click-free 10 ms fade, output = input, meters keep running. Host bypass is separate and switches the whole plugin |
 | 20 | Independent hold times: set peak 0.5 s, loudness Inf | Peak hold falls quickly; loudness hold line stays until clicked |
 | 15 | Retina: compare text edges with a zoomed screenshot; drag the window between a Retina and a non-Retina display | Text crisp at both; UI fills the window; clicks land where drawn |
 

@@ -26,6 +26,11 @@ PluginProcessor::PluginProcessor()
 {
     meters.applySettings (meterSettingsStore.get());
 
+    chain.add (inputGain);
+    chain.add (outputGain);
+    chain.add (pluginBypass);
+    chain.bind (params);
+
     stateSerializer.addKeyValueSection ("MeterSettings", meterSettingsStore);
     stateSerializer.addSection ("Editor",
         [this] (juce::XmlElement& xml)
@@ -44,12 +49,20 @@ PluginProcessor::PluginProcessor()
 }
 
 //==============================================================================
-void PluginProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
+void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     // In and out layouts match (isBusesLayoutSupported), so one description serves both meters.
     const auto set = getBusCount (true) > 0 ? getChannelLayoutOfBus (true, 0)
                                             : juce::AudioChannelSet::discreteChannels (getTotalNumOutputChannels());
     meters.prepare (sampleRate, set, getTotalNumInputChannels(), getTotalNumOutputChannels());
+
+    chain.prepare ({ sampleRate, samplesPerBlock, getTotalNumOutputChannels() });
+    setLatencySamples (chain.latencySamples());
+}
+
+void PluginProcessor::reset()
+{
+    chain.reset();
 }
 
 void PluginProcessor::releaseResources()
@@ -80,7 +93,7 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     meters.handleTransport (getPlayHead()); // before measuring: a reset applies from the first sample of playback
     meters.processInput (buffer, numIn);
 
-    // Audio processing goes here.
+    chain.process (buffer, numOut);
 
     meters.processOutput (buffer, numOut);
 }

@@ -376,6 +376,48 @@ TEST_CASE ("Host: surround and large channel layouts")
     }
 }
 
+TEST_CASE ("Host: parameters (IDs are permanent) and the processing chain")
+{
+    auto p = makeProcessor();
+
+    // The released IDs, in order. Never change this list: add to the end, don't rename.
+    juce::StringArray ids;
+    for (auto* param : p->getParameters())
+        if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (param))
+            ids.add (withId->paramID);
+    CHECK (ids == juce::StringArray ({ "inputGain", "outputGain", "pluginBypass" }));
+    CHECK (p->getBypassParameter() == nullptr); // the host's bypass stays the host's (D5)
+
+    // +6 dB input gain: the output meter reads 6 dB above the input meter. Plugin bypass:
+    // the output is the input again.
+    p->setPlayConfigDetails (2, 2, 48000.0, 480);
+    p->prepareToPlay (48000.0, 480);
+    CHECK (p->getLatencySamples() == 0);
+    auto* gain = p->params.getParameter ("inputGain");
+    gain->setValueNotifyingHost (gain->convertTo0to1 (6.0f));
+
+    juce::AudioBuffer<float> b (2, 480);
+    juce::MidiBuffer midi;
+    long n = 0;
+    for (int i = 0; i < 50; ++i)
+    {
+        fill (b, 0.25f, n, 48000.0);
+        p->processBlock (b, midi);
+    }
+    auto& meters = p->getMeters();
+    const float inRms = meters.getEngine (0).getLevel().getRms (0), outRms = meters.getEngine (1).getLevel().getRms (0);
+    CHECK_NEAR (juce::Decibels::gainToDecibels (outRms) - juce::Decibels::gainToDecibels (inRms), 6.0, 0.01);
+
+    auto* bypass = p->params.getParameter ("pluginBypass");
+    bypass->setValueNotifyingHost (1.0f);
+    for (int i = 0; i < 50; ++i)
+    {
+        fill (b, 0.25f, n, 48000.0);
+        p->processBlock (b, midi);
+    }
+    CHECK_NEAR (meters.getEngine (1).getLevel().getRms (0), meters.getEngine (0).getLevel().getRms (0), 1.0e-6);
+}
+
 TEST_CASE ("Host: reset on playback start")
 {
     auto p = makeProcessor();
@@ -480,6 +522,13 @@ TEST_CASE ("Host: processBlock does not allocate (all features on)")
                 head.playing = (i / 100) % 2 == 1; // play/stop edges
                 if (i == 150) { p->getMeters().getEngine (1).requestLoudnessReset(); }
                 if (i == 250) { p->getMeters().getEngine (0).setTruePeakEnabled (false); p->getMeters().getEngine (0).getLevel().setHistory (asx::meter::dsp::RmsHistory::Millisecond); }
+                if (i % 50 == 0) // parameter changes: gain ramps and bypass crossfades in processBlock
+                {
+                    const asx::test::ScopedAllocationPause notCounted; // the change itself is the host's business
+                    auto* g = p->params.getParameter ("inputGain");
+                    g->setValueNotifyingHost (g->convertTo0to1 (static_cast<float> (i % 24 - 12)));
+                    p->params.getParameter ("pluginBypass")->setValueNotifyingHost ((i / 50) % 2 == 0 ? 1.0f : 0.0f);
+                }
                 fill (b, 0.3f, n, 96000.0);
                 p->processBlock (b, midi);
             }

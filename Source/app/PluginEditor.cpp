@@ -61,6 +61,10 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     : ImGuiEditorHost (p, editorOptions (p)), processor (p), meterUi (p.getMeters()),
       parameterControls (p, parameterGestures())
 {
+    bottomPanel.add (inputGroup);
+    bottomPanel.add (outputGroup);
+    bottomPanel.add (bypassGroup);
+
     setFrameRateCap (p.meterSettings().get().frameRateCap);
     startRendering(); // last: drawFrame() may run from here on
 }
@@ -124,7 +128,6 @@ void PluginEditor::drawCentrePanel (const ImVec2& size)
 
 void PluginEditor::drawBottomPanel (const ImVec2& size)
 {
-    // Bottom-panel controls go here in the next stage (see the architecture proposal).
-    const fw::ui::Child child ("##bottom", size, ImGuiChildFlags_Borders);
+    bottomPanel.draw (parameterControls, size);
 }
 } // namespace asx::app

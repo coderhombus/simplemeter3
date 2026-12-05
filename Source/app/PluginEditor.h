@@ -1,6 +1,7 @@
 #pragma once
 
 #include "framework/editor/ImGuiEditorHost.h"
+#include "framework/ui/ControlPanel.h"
 #include "framework/ui/ParameterControls.h"
 #include "meter/ui/MeterUi.h"
 
@@ -35,7 +36,13 @@ private:
 
     PluginProcessor& processor;
     meter::MeterUi meterUi;
-    fw::ui::ParameterControls parameterControls; // the bottom panel's controls (next stage)
+    fw::ui::ParameterControls parameterControls;
+
+    // Bottom panel: one group per feature, left to right.
+    fw::ui::ParameterGroup inputGroup { "Input", { { "inputGain", fw::ui::ParameterGroup::Kind::knob } } };
+    fw::ui::ParameterGroup outputGroup { "Output", { { "outputGain", fw::ui::ParameterGroup::Kind::knob } } };
+    fw::ui::ParameterGroup bypassGroup { "Bypass", { { "pluginBypass", fw::ui::ParameterGroup::Kind::toggle } }, 8.0f };
+    fw::ui::ControlPanel bottomPanel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };

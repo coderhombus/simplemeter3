@@ -18,4 +18,11 @@ struct ScopedAllocationCount
     ~ScopedAllocationCount() { countAllocations = false; }
     long count() const { return allocationCount.load() - start; }
 };
+/** Stops counting on this thread for its lifetime (for work that is not under test). */
+struct ScopedAllocationPause
+{
+    bool previous;
+    ScopedAllocationPause() : previous (countAllocations) { countAllocations = false; }
+    ~ScopedAllocationPause() { countAllocations = previous; }
+};
 } // namespace asx::test

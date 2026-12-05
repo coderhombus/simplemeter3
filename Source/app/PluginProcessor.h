@@ -2,6 +2,9 @@
 
 #include <JuceHeader.h>
 
+#include "features/bypass/BypassFeature.h"
+#include "features/gain/GainFeature.h"
+#include "framework/processing/FeatureChain.h"
 #include "framework/state/EditorState.h"
 #include "framework/state/PluginStateSerializer.h"
 #include "framework/state/StateStore.h"
@@ -19,6 +22,7 @@ public:
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void reset() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
@@ -65,6 +69,13 @@ public:
 
 private:
     fw::state::PluginStateSerializer stateSerializer;
+
+    // Processing, in this order (see FeatureChain). The input meter reads before the chain,
+    // the output meter after it.
+    features::GainFeature inputGain { features::gainSpecs::inputGain() };
+    features::GainFeature outputGain { features::gainSpecs::outputGain() };
+    features::BypassFeature pluginBypass; // last: its dry signal is the chain's input
+    fw::FeatureChain chain;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

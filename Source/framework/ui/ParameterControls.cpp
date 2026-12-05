@@ -215,9 +215,17 @@ bool ParameterControls::knob (const char* parameterId, float size)
 
     float value = currentValue (*c);
     refreshText (*c, value);
-    const bool changed = ImGuiKnobs::Knob (c->knobLabel.c_str(), &value, 0.0f, 1.0f, 0.0f, c->format, ImGuiKnobVariant_WiperDot, size,
-                                           ImGuiKnobFlags_NoInput | ImGuiKnobFlags_AlwaysClamp | ImGuiKnobFlags_ValueTooltip);
-    return finishItem (*c, true, changed, value);
+    const float width = size > 0.0f ? size : ImGui::GetTextLineHeight() * 4.0f;
+    const float left = ImGui::GetCursorPosX();
+    const bool changed = ImGuiKnobs::Knob (c->knobLabel.c_str(), &value, 0.0f, 1.0f, 0.0f, c->format, ImGuiKnobVariant_WiperDot, width,
+                                           ImGuiKnobFlags_NoInput | ImGuiKnobFlags_AlwaysClamp | ImGuiKnobFlags_NoTitle);
+    const bool result = finishItem (*c, true, changed, value);
+
+    // The value, centred under the knob (after finishItem: it must see the knob as the last item).
+    refreshText (*c, currentValue (*c));
+    ImGui::SetCursorPosX (left + (width - ImGui::CalcTextSize (c->text).x) * 0.5f);
+    ImGui::TextUnformatted (c->text);
+    return result;
 }
 
 bool ParameterControls::toggle (const char* parameterId)
