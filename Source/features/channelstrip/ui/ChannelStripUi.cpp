@@ -1,5 +1,6 @@
 #include "ChannelStripUi.h"
 
+#include "features/channelstrip/ChannelStripParameters.h"
 #include "third_party/imgui/imgui.h"
 
 namespace asx::features
@@ -7,9 +8,9 @@ namespace asx::features
 using Kind = fw::ui::ParameterGroup::Kind;
 
 ChannelStripUi::MainTab::MainTab()
-    : input ("Input", { { "inputGain", Kind::knob } }),
-      output ("Output", { { "outputGain", Kind::knob } }),
-      bypass ("Bypass", { { "pluginBypass", Kind::toggle } }, 8.0f)
+    : input ("Input", { { channelStripParameters::inputGain, Kind::knob } }),
+      output ("Output", { { channelStripParameters::outputGain, Kind::knob } }),
+      bypass ("Bypass", { { channelStripParameters::pluginBypass, Kind::toggle } }, 8.0f)
 {
     row.add (input);
     row.add (output);

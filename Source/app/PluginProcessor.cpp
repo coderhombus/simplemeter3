@@ -28,10 +28,8 @@ PluginProcessor::PluginProcessor()
 {
     meters.applySettings (meterSettingsStore.get());
 
-    chain.add (inputGain);
-    chain.add (outputGain);
-    chain.add (pluginBypass);
-    chain.bind (params);
+    // This plugin's own processing goes here: core.add (feature); (none yet: a meter)
+    channelStrip.bind (params);
 
     stateSerializer.addKeyValueSection ("MeterSettings", meterSettingsStore);
     stateSerializer.addSection ("Editor",
@@ -62,13 +60,13 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
                                             : juce::AudioChannelSet::discreteChannels (getTotalNumOutputChannels());
     meters.prepare (sampleRate, set, getTotalNumInputChannels(), getTotalNumOutputChannels());
 
-    chain.prepare ({ sampleRate, samplesPerBlock, getTotalNumOutputChannels() });
-    setLatencySamples (chain.latencySamples());
+    channelStrip.prepare ({ sampleRate, samplesPerBlock, getTotalNumOutputChannels() });
+    setLatencySamples (channelStrip.latencySamples());
 }
 
 void PluginProcessor::reset()
 {
-    chain.reset();
+    channelStrip.reset();
 }
 
 void PluginProcessor::releaseResources()
@@ -100,9 +98,9 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     meters.processInput (buffer, numIn);
 
     if (hostBypass->get())
-        chain.processBypassed (buffer, numOut); // the host switched the plugin off
+        channelStrip.processBypassed (buffer, numOut); // the host switched the plugin off
     else
-        chain.process (buffer, numOut);
+        channelStrip.process (buffer, numOut);
 
     meters.processOutput (buffer, numOut);
 }

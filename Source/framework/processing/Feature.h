@@ -33,7 +33,11 @@ struct ProcessContext
     - bind(): once, after the APVTS exists (message thread): cache ParameterRefs.
     - prepare(): message thread, from prepareToPlay; may allocate.
     - process(): audio thread; no locks, no allocation.
-    - latencySamples(): constant between prepare() calls; the chain reports the sum to the host.
+    - latencySamples(): processing delay the host should compensate (look-ahead, linear phase);
+      constant between prepare() calls. The top-level chain reports the sum to the host.
+    - alignmentSamples(): a deliberate delay the host should NOT compensate (e.g. a sample-delay
+      control for aligning tracks). The chain still delays the dry signal by it, so dry/wet,
+      delta and bypass stay aligned.
 
     Features are owned by the processor (members) and registered with a FeatureChain, which
     only holds references.
@@ -48,5 +52,6 @@ public:
     virtual void process (ProcessContext&) noexcept = 0;
     virtual void reset() noexcept {}
     virtual int latencySamples() const noexcept { return 0; }
+    virtual int alignmentSamples() const noexcept { return 0; }
 };
 } // namespace asx::fw

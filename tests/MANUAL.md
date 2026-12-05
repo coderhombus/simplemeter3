@@ -34,6 +34,8 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 | 25 | Bottom panel: drag Input gain to +6 dB; Output gain to -6 dB; double-click a knob; right-click > Reset; Cmd+click and type `-3` | Output meter follows (+6 dB in, -6 dB out); double-click and Reset return to 0.0 dB; typed value applies |
 | 26 | Automation: arm Input Gain for write (REAPER: Latch), drag the knob, play back | One automation pass per drag, no stray points after release; playback moves the knob |
 | 27 | Plugin Bypass on/off while playing; then REAPER's own FX bypass | Plugin Bypass: click-free 10 ms fade, output = input, meters keep running. Host bypass is separate and switches the whole plugin |
+| 28 | REAPER: the plugin's automation/parameter list (envelope button); then the FX window's bypass checkbox; then the same in another VST3 host if available | Parameters: Input Gain, Output Gain, Plugin Bypass, plus REAPER's own Bypass/Wet entries; no second anonymous "Bypass" and no "Host Bypass" in the automatable list. REAPER's bypass checkbox still bypasses the plugin |
+| 29 | Bottom panel: the "Channel Strip" tab; save the project and reopen | Tab shown with Input, Output and Bypass groups; still selected after reopening |
 | 20 | Independent hold times: set peak 0.5 s, loudness Inf | Peak hold falls quickly; loudness hold line stays until clicked |
 | 15 | Retina: compare text edges with a zoomed screenshot; drag the window between a Retina and a non-Retina display | Text crisp at both; UI fills the window; clicks land where drawn |
 

@@ -171,13 +171,18 @@ Source/
     MainMenuBar.*               menu order: meter items, editor preferences, Help
     Parameters.h                the plugin's automatable parameters, one list
   features/                     reusable processing features (namespace asx::features)
+    channelstrip/ChannelStrip.* the shared strip around an insert slot for the plugin's core:
+                                input gain -> [core] -> output gain -> Plugin Bypass (pimpl)
+    channelstrip/ChannelStripParameters.*  the strip's parameter IDs and specs
+    channelstrip/ui/ChannelStripUi.*  the "Channel Strip" tab of the bottom panel
     gain/GainFeature.*          smoothed gain stage (input gain, output gain)
     bypass/BypassFeature.*      the plugin's own bypass: crossfade to the latency-aligned dry input
   framework/                    reusable plugin infrastructure (namespace asx::fw)
     editor/ImGuiEditorHost.*    AudioProcessorEditor hosting ImGui/ImPlot on juce::OpenGLContext:
                                 contexts, fonts, frame pacing, resize fix, frame log, lifetimes
     processing/Feature.h        Feature interface, ProcessSpec, ProcessContext (audio + aligned dry)
-    processing/FeatureChain.*   runs features in order; latency sum; dry signal; chunking
+    processing/FeatureChain.*   runs features in order; latency/alignment sums; dry signal;
+                                chunking; host bypass. Is itself a Feature, so chains nest
     params/ParameterSpec.*      Float/Int/Bool/Choice specs -> JUCE parameters; LayoutBuilder
     params/Ranges.*             NormalisableRange factories: linear, skewed, logarithmic, custom
     params/Formats.*            value <-> text: plain, decibels, frequency, percent
@@ -195,7 +200,8 @@ Source/
     ui/MainWindow.*             docked main window with a menu bar
     ui/EditorMenu.*             shared menu items (editor preferences, Mouse & Keyboard help)
     ui/ParameterControls.*      slider / knob / toggle / choice bound to parameters, host gestures
-    ui/ControlPanel.*           bottom panel: ControlGroups left to right; ParameterGroup
+    ui/ControlRow.*             ControlGroups left to right; ParameterGroup
+    ui/TabbedPanel.*            the bottom panel: switchable PanelTabs, selected tab saved
   meter/                        the metering feature (namespace asx::meter)
     MeterSection.*              processor side: both engines, layout, transport resets, hold state
     MeterConfig.h               kMaxChannels = 64
@@ -213,7 +219,9 @@ Source/
     ui/MeterAction.h            requests from the meter UI (reset holds / loudness)
   third_party/                  vendored Dear ImGui / ImPlot / imgui-knobs, see VENDORED.md
 tests/
-  framework/                    test harness, allocation counter, headless ImGui; widget tests
+  framework/                    test harness, allocation counter, headless ImGui; widget,
+                                parameter, processing and tab tests
+  features/                     channel strip: insert slot, latency, both bypasses
   framework/state/              EditorState and StateStore unit tests (no JUCE)
   meter/                        unit tests (no JUCE); meter/ui: headless ImGui tests
   app/                          host tests: real processor and editor
@@ -226,22 +234,40 @@ Conventions: namespaces follow the folders; includes are relative to `Source/`
 the unit tests build without it. The plugin is named only in `xmake.lua` and
 `app/PluginIdentity.h`.
 
-Processing: the processor runs a `fw::FeatureChain` between the input and output meters
-(input gain, output gain, plugin bypass). To add a feature (e.g. a high-pass filter):
+Processing: the processor runs a `features::ChannelStrip` between the input and output
+meters. The strip is shared by every plugin made from the template; the plugin's own
+processing goes in its insert slot, a `fw::FeatureChain core` owned by the processor:
+
+```
+input meter -> input gain -> [core: this plugin's features] -> output gain -> Plugin Bypass -> output meter
+```
+
+The dry signal is the strip's input, delayed to line up with the output, so Plugin Bypass
+(and later dry/wet, delta) compare against the untouched input. Later strip stages (polarity,
+high-pass, width, pan, sample delay, dry/wet, delta, loudness match) go inside the strip, not
+in the core. To add a feature to the plugin (e.g. a compressor):
 
 1. `Source/features/<name>/<Name>Feature.h/.cpp`: its parameter specs, and a class deriving
-   from `fw::Feature` (`bind`, `prepare`, `process`, optionally `latencySamples`).
-2. Add its specs to `app/Parameters.h`.
-3. Add a member and one `chain.add (...)` line in `PluginProcessor`, at its place in the order.
-   The chain reports the summed latency to the host and gives every feature the dry input,
-   delayed to line up (for dry/wet, delta, bypass).
-4. Add a `fw::ui::ParameterGroup` (or your own `fw::ui::ControlGroup`) and one
-   `bottomPanel.add (...)` line in `PluginEditor`.
-5. Tests: DSP in `tests/framework/ProcessingTests.cpp` style; controls are covered by the
-   headless UI harness.
+   from `fw::Feature` (`bind`, `prepare`, `process`; `latencySamples` for look-ahead or
+   linear phase, `alignmentSamples` for a deliberate delay the host should not compensate).
+2. Add its specs to `app/Parameters.h` (after the strip's).
+3. Add a member and one `core.add (...)` line in the `PluginProcessor` constructor, in order.
+   A group of features can be its own `FeatureChain`, added to `core` like any feature.
+   The strip reports the total latency to the host and gives every feature the aligned dry
+   input.
+4. UI: a `fw::ui::PanelTab` (see `features/channelstrip/ui/ChannelStripUi`) added to
+   `bottomPanel` in `PluginEditor`, or a group on an existing tab.
+5. Tests: DSP in `tests/framework/ProcessingTests.cpp` / `tests/features/` style; controls
+   are covered by the headless UI harness.
 
-The host's bypass is not the plugin's: `getBypassParameter()` is not overridden, so hosts
-bypass the whole plugin; "Plugin Bypass" is an ordinary parameter inside the chain.
+Two bypasses, for different purposes:
+- **Host Bypass** is the plugin's `getBypassParameter()`: the parameter hosts wire to their
+  own bypass button. Not automatable and not in the parameter list. When on, nothing runs:
+  the input passes through, delayed by the reported latency only. Supplying it stops JUCE's
+  VST3 wrapper adding an anonymous "Bypass" parameter of its own.
+- **Plugin Bypass** is an ordinary, automatable parameter at the end of the strip: a 10 ms
+  crossfade to the aligned dry input. Later it can do things the host's cannot (loudness
+  matching while bypassed).
 
 Parameters (automatable, host-visible) are JUCE parameters in one
 AudioProcessorValueTreeState. To add one:

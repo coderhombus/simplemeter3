@@ -2,8 +2,7 @@
 
 #include <JuceHeader.h>
 
-#include "features/bypass/BypassFeature.h"
-#include "features/gain/GainFeature.h"
+#include "features/channelstrip/ChannelStrip.h"
 #include "framework/processing/FeatureChain.h"
 #include "framework/state/EditorState.h"
 #include "framework/state/PluginStateSerializer.h"
@@ -76,12 +75,11 @@ public:
 private:
     fw::state::PluginStateSerializer stateSerializer;
 
-    // Processing, in this order (see FeatureChain). The input meter reads before the chain,
-    // the output meter after it.
-    features::GainFeature inputGain { features::gainSpecs::inputGain() };
-    features::GainFeature outputGain { features::gainSpecs::outputGain() };
-    features::BypassFeature pluginBypass; // last: its dry signal is the chain's input
-    fw::FeatureChain chain;
+    // Processing. `core` is this plugin's own processing: add its features in the constructor;
+    // it runs in the channel strip's insert slot, between input gain and output gain (see
+    // ChannelStrip). The input meter reads before the strip, the output meter after it.
+    fw::FeatureChain core;
+    features::ChannelStrip channelStrip { core };
 
     std::unique_ptr<juce::AudioParameterBool> hostBypass; // not in getParameters(): see getBypassParameter()
 
