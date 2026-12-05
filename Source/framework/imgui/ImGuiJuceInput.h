@@ -53,6 +53,10 @@ public:
         menu, which doesn't depend on the host forwarding Cmd/Ctrl+V. */
     void requestClipboardRefresh() noexcept { clipboardRefreshRequested.store (true, std::memory_order_relaxed); }
 
+    /** Render thread: requestClipboardRefresh() on the input layer of the current ImGui
+        context, if it has one (widgets call this without knowing about the editor). */
+    static void requestClipboardRefreshForCurrentContext() noexcept;
+
 private:
     struct Event
     {

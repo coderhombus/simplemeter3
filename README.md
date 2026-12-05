@@ -79,7 +79,7 @@ xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests
   identical to the scalar one). It includes a
   stress test of the audio/UI thread interface; run it under ThreadSanitizer with
   `xmake f -m debug --policies=build.sanitizer.thread && xmake test`.
-- `simplemeter3_HostTests` (`tests/app/`, `tests/meter/ui/`) runs the real processor and editor: bus layouts
+- `simplemeter3_HostTests` (`tests/app/`, `tests/meter/ui/`, `tests/framework/*Tests.cpp`) runs the real processor and editor, the framework widgets and the meter UI headlessly: bus layouts
   (5.1, 7.1.4, ambisonic, 64 discrete; 65 refused), layout names and loudness weights,
   `processBlock` metering, reset on playback start (fake play head), no allocation in
   `processBlock` with every feature on, concurrent UI reads, state save/load (including
@@ -165,15 +165,24 @@ The code is in three layers; dependencies point only downwards (`app` → `meter
 Source/
   app/                          this plugin (namespace asx::app)
     PluginIdentity.h            name, window title, state tag, env-var prefix (from xmake.lua)
-    PluginProcessor.*           audio entry points, buses, state save/load
-    PluginEditor.*              ImGui editor on juce::OpenGLContext (threads/lifetimes in the header)
+    PluginProcessor.*           audio entry points, buses, settings store, state save/load
+    PluginEditor.*              the window: lays out panels, commits settings once per frame
+    MainMenuBar.*               menu order: meter items, editor preferences, Help
     Parameters.h                automatable parameters (currently none)
   framework/                    reusable plugin infrastructure (namespace asx::fw)
+    editor/ImGuiEditorHost.*    AudioProcessorEditor hosting ImGui/ImPlot on juce::OpenGLContext:
+                                contexts, fonts, frame pacing, resize fix, frame log, lifetimes
     imgui/ImGuiJuceInput.*      ImGui platform layer: JUCE input -> ImGui, thread-safe
     imgui/ImGuiUserConfig.h     Dear ImGui configuration (thread-local context)
+    ui/Scoped.h                 RAII guards (IDs, styles, child windows, popups, menus)
+    ui/Widgets.*                tooltip, checkbox, button selector, value context menu, SettingsForm
+    ui/SettingsEdit.h           per-frame editable copy of a settings struct
+    ui/MainWindow.*             docked main window with a menu bar
+    ui/EditorMenu.*             shared menu items (editor preferences, Mouse & Keyboard help)
   meter/                        the metering feature (namespace asx::meter)
+    MeterSection.*              processor side: both engines, layout, transport resets, hold state
     MeterConfig.h               kMaxChannels = 64
-    ChannelLayoutInfo.h         host layout -> channel names and BS.1770 loudness weights
+    ChannelLayoutInfo.*         host layout -> channel names and BS.1770 loudness weights
     MeterSettings.h             saved non-automatable settings + validation (no JUCE)
     MeterHoldState.h            max readouts that survive closing the editor
     dsp/MeterEngine.h           one meter: level + true peak + loudness, lock-free audio <-> UI
@@ -181,10 +190,13 @@ Source/
     dsp/TruePeakDetector.h      BS.1770 4x oversampled true peak (SSE2 / NEON / scalar)
     dsp/LoudnessMeter.h         K-weighting, M/S/I, LRA (gating histograms; no allocation)
     dsp/MeterScale.h            dB mapping, ticks, readouts, ballistics (no JUCE)
+    ui/MeterUi.*                editor side: both views, dialog, menu items; resets act on both
     ui/MeterView.*              draws one meter with ImPlot
+    ui/MeterSettingsDialog.*    the Meter Settings dialog, one function per tab
+    ui/MeterAction.h            requests from the meter UI (reset holds / loudness)
   third_party/                  vendored Dear ImGui / ImPlot / imgui-knobs, see VENDORED.md
 tests/
-  framework/                    test harness, allocation counter
+  framework/                    test harness, allocation counter, headless ImGui; widget tests
   meter/                        unit tests (no JUCE); meter/ui: headless ImGui tests
   app/                          host tests: real processor and editor
   bench/                        metering benchmark

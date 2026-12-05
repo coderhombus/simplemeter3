@@ -2,6 +2,7 @@
 
 #include "meter/ChannelLayoutInfo.h"
 #include "meter/MeterConfig.h"
+#include "meter/ui/MeterAction.h"
 #include "meter/dsp/MeterScale.h"
 
 #include <array>
@@ -18,7 +19,7 @@ struct MeterHoldState;
 /**
     Draws one meter with ImPlot: per-channel peak (sample or true peak) and RMS bars, an
     optional loudness bar, hold indicators, summary readouts and optional per-channel readouts.
-    Owned by the editor, used only inside its render callback.
+    Owned by MeterUi, used only inside the editor's render callback.
 
     Measurements are read from a MeterEngine (lock-free) and never modified; ballistics, holds
     and scaling only change what is drawn, and are time-based (frame-rate independent).
@@ -29,9 +30,9 @@ class MeterView
 public:
     MeterView (const char* title, bool axisOnRight);
 
-    /** What the user asked for on this meter (click, right-click menu). The editor applies it to
+    /** What the user asked for on this meter (click, right-click menu). MeterUi applies it to
         both meters, so every way of resetting resets both. */
-    enum class Action { None, ResetHolds, ResetLoudness };
+    using Action = MeterAction;
 
     /** deltaSeconds: time since the previous frame (ImGuiIO::DeltaTime). */
     [[nodiscard]] Action draw (dsp::MeterEngine& meter, MeterHoldState& hold, const MeterSettings& settings,

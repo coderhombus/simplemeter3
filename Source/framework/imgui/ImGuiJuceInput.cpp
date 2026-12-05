@@ -476,4 +476,11 @@ void ImGuiJuceInput::setClipboardText (ImGuiContext* ctx, const char* text)
     self->clipboardForPaste = text; // pasting what was just copied works without a round trip
     self->hasClipboardToCopy = true;
 }
+void ImGuiJuceInput::requestClipboardRefreshForCurrentContext() noexcept
+{
+    if (ImGui::GetCurrentContext() == nullptr)
+        return;
+    if (auto* self = static_cast<ImGuiJuceInput*> (ImGui::GetIO().BackendPlatformUserData))
+        self->requestClipboardRefresh();
+}
 } // namespace asx::fw

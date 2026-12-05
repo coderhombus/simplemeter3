@@ -4,6 +4,7 @@
 
 #include "framework/TestHarness.h"
 #include "framework/AllocationCounter.h"
+#include "framework/HeadlessImGui.h"
 
 #include <JuceHeader.h>
 
@@ -33,50 +34,23 @@ using asx::meter::MeterView;
 constexpr double kFs = 48000.0;
 constexpr double kPi = 3.14159265358979323846;
 
-/** ImGui + ImPlot contexts on the calling thread, with one host window holding a meter child. */
-struct HeadlessUi
+/** The headless harness with one meter child window in its host window. */
+struct HeadlessUi : asx::test::HeadlessImGui
 {
     static constexpr float kMeterWidth = 120.0f, kMeterHeight = 400.0f;
     static constexpr ImVec2 kMeterPos { 20.0f, 20.0f };
-
-    ImGuiContext* imgui = nullptr;
-    ImPlotContext* implot = nullptr;
-
-    HeadlessUi()
-    {
-        imgui = ImGui::CreateContext();
-        ImGui::SetCurrentContext (imgui);
-        implot = ImPlot::CreateContext();
-        ImPlot::SetCurrentContext (implot);
-        ImGuiIO& io = ImGui::GetIO();
-        io.IniFilename = nullptr;
-        io.DisplaySize = ImVec2 (400.0f, 500.0f);
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // atlas built on demand, never uploaded
-        io.Fonts->AddFontDefault();
-    }
-
-    ~HeadlessUi()
-    {
-        ImPlot::DestroyContext (implot);
-        ImGui::DestroyContext (imgui);
-    }
 
     /** One frame of dt seconds; fn draws inside the meter's child window. */
     template <typename Fn>
     void frame (float dt, Fn&& fn)
     {
-        ImGui::GetIO().DeltaTime = dt;
-        ImGui::NewFrame();
-        ImGui::SetNextWindowPos (ImVec2 (0, 0));
-        ImGui::SetNextWindowSize (ImGui::GetIO().DisplaySize);
-        ImGui::Begin ("host", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-        ImGui::SetCursorScreenPos (kMeterPos);
-        if (ImGui::BeginChild ("meter", ImVec2 (kMeterWidth, kMeterHeight), ImGuiChildFlags_Borders,
-                               ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoResize))
-            fn();
-        ImGui::EndChild();
-        ImGui::End();
-        ImGui::Render();
+        HeadlessImGui::frame (dt, [&] {
+            ImGui::SetCursorScreenPos (kMeterPos);
+            if (ImGui::BeginChild ("meter", ImVec2 (kMeterWidth, kMeterHeight), ImGuiChildFlags_Borders,
+                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoResize))
+                fn();
+            ImGui::EndChild();
+        });
     }
 
     static ImVec2 meterCentre() { return ImVec2 (kMeterPos.x + kMeterWidth * 0.5f, kMeterPos.y + kMeterHeight * 0.5f); }

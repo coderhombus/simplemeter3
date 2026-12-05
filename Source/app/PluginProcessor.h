@@ -2,16 +2,10 @@
 
 #include <JuceHeader.h>
 
-#include "meter/ChannelLayoutInfo.h"
-#include "meter/MeterHoldState.h"
-#include "meter/dsp/MeterEngine.h"
+#include "meter/MeterSection.h"
 #include "meter/MeterSettings.h"
 
-#include <array>
-#include <atomic>
-#include <cstdint>
 #include <mutex>
-
 
 namespace asx::app
 {
@@ -50,18 +44,10 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     //==============================================================================
-    // Editor access. Meters: lock-free from any thread (see LevelMeter). Settings and
-    // layout: copied under a mutex, used from the message and GL threads, never the audio thread.
+    // Editor access. Meters: see MeterSection for threads. Settings and the GUI layout are
+    // copied under a mutex, used from the message and GL threads, never the audio thread.
 
-    enum MeterIndex { inputMeterIndex = 0, outputMeterIndex = 1, numMeters = 2 };
-
-    meter::dsp::MeterEngine& getMeter (int index) noexcept { return meters[static_cast<size_t> (index)]; }
-
-    /** Channel names / loudness weights of the current layout (updated in prepareToPlay).
-        getLayoutGeneration() changes whenever it does, so the editor can copy it only then. */
-    meter::ChannelLayoutInfo getLayoutInfo() const;
-    std::uint32_t getLayoutGeneration() const noexcept { return layoutGeneration.load (std::memory_order_acquire); }
-    meter::MeterHoldState& getHoldState (int index) noexcept { return holdStates[static_cast<size_t> (index)]; }
+    meter::MeterSection& getMeters() noexcept { return meters; }
 
     meter::MeterSettings getSettings() const;
     void setSettings (const meter::MeterSettings& newSettings);
@@ -78,7 +64,7 @@ public:
             settings = settings.sanitised();
             updated = settings;
         }
-        applyMeasurementSettings (updated);
+        meters.applySettings (updated);
     }
 
     juce::String getGuiLayout() const;
@@ -87,12 +73,7 @@ public:
     juce::AudioProcessorValueTreeState params;
 
 private:
-    void applyMeasurementSettings (const meter::MeterSettings& s) noexcept;
-
-    void handleTransport() noexcept;
-
-    std::array<meter::dsp::MeterEngine, numMeters> meters;
-    std::array<meter::MeterHoldState, numMeters> holdStates {}; // editor render thread only
+    meter::MeterSection meters;
 
     mutable std::mutex settingsMutex;
     meter::MeterSettings settings;
@@ -100,13 +81,6 @@ private:
     mutable std::mutex layoutMutex;
     juce::String guiLayout;
 
-    mutable std::mutex channelLayoutMutex; // prepareToPlay writes, the editor reads
-    meter::ChannelLayoutInfo channelLayout;
-    std::atomic<std::uint32_t> layoutGeneration { 0 };
-
-    // Playback reset (audio thread reads; settings write)
-    std::atomic<bool> resetHoldsOnPlayback { false }, resetLoudnessOnPlayback { false };
-    bool wasPlaying = false; // audio thread
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

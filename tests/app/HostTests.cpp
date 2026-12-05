@@ -164,9 +164,9 @@ TEST_CASE ("Host: processBlock meters input and output")
         p->processBlock (buffer, midi);
     }
 
-    for (int m = 0; m < PluginProcessor::numMeters; ++m)
+    for (int m = 0; m < asx::meter::MeterSection::count; ++m)
     {
-        auto& engine = p->getMeter (m);
+        auto& engine = p->getMeters().getEngine (m);
         auto& meter = engine.getLevel();
         CHECK (engine.getNumChannels() == 2);
         CHECK_NEAR (juce::Decibels::gainToDecibels (meter.getRms (0)), -3.0103, 0.01);
@@ -177,7 +177,7 @@ TEST_CASE ("Host: processBlock meters input and output")
     // Host changes the channel count (e.g. REAPER pins): prepare again with mono.
     REQUIRE (p->setBusesLayout (layout (juce::AudioChannelSet::mono(), juce::AudioChannelSet::mono())));
     p->prepareToPlay (44100.0, 32);
-    CHECK (p->getMeter (0).getNumChannels() == 1);
+    CHECK (p->getMeters().getEngine (0).getNumChannels() == 1);
     juce::AudioBuffer<float> mono (1, 32);
     mono.clear();
     p->processBlock (mono, midi);
@@ -204,8 +204,8 @@ TEST_CASE ("Host: state round trip")
     b->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     CHECK (b->getSettings() == s);
     CHECK (b->getGuiLayout() == a->getGuiLayout());
-    CHECK (b->getMeter (0).getLevel().getWindowMs() == 1000.0f);
-    CHECK (b->getMeter (1).getLevel().getMode() == asx::meter::dsp::RmsMode::Exponential);
+    CHECK (b->getMeters().getEngine (0).getLevel().getWindowMs() == 1000.0f);
+    CHECK (b->getMeters().getEngine (1).getLevel().getMode() == asx::meter::dsp::RmsMode::Exponential);
 }
 
 TEST_CASE ("Host: invalid and legacy state")
@@ -302,7 +302,7 @@ TEST_CASE ("Host: surround and large channel layouts")
     REQUIRE (p->setBusesLayout (layout (CS::create5point1(), CS::create5point1())));
     p->prepareToPlay (48000.0, 256);
     {
-        const auto info = p->getLayoutInfo();
+        const auto info = p->getMeters().getLayoutInfo();
         CHECK (info.numChannels == 6);
         const auto set = CS::create5point1();
         for (int ch = 0; ch < 6; ++ch)
@@ -313,7 +313,7 @@ TEST_CASE ("Host: surround and large channel layouts")
             CHECK_NEAR (info.loudnessWeights[static_cast<size_t> (ch)], expected, 1.0e-6);
             CHECK (std::strlen (info.names[static_cast<size_t> (ch)].data()) > 0);
         }
-        CHECK (p->getMeter (1).getNumChannels() == 6);
+        CHECK (p->getMeters().getEngine (1).getNumChannels() == 6);
     }
 
     // A sine on every channel of 5.1: LFE ignored, surrounds +1.5 dB (10 log10 1.41).
@@ -321,7 +321,7 @@ TEST_CASE ("Host: surround and large channel layouts")
         juce::AudioBuffer<float> b (6, 480);
         long n = 0;
         run (*p, b, 0.1f, 4.0, n);
-        const float m = p->getMeter (1).getLoudness().momentary;
+        const float m = p->getMeters().getEngine (1).getLoudness().momentary;
         // Compared with the same sine on one (mono) channel: L R C at weight 1, Ls Rs at 1.41,
         // Lfe at 0 -> 3 + 2 * 1.41 = 5.82 times the power, +7.65 dB.
         juce::AudioBuffer<float> one (1, 480);
@@ -330,28 +330,28 @@ TEST_CASE ("Host: surround and large channel layouts")
         mono->prepareToPlay (48000.0, 480);
         long n1 = 0;
         run (*mono, one, 0.1f, 4.0, n1);
-        const float m1 = mono->getMeter (1).getLoudness().momentary;
+        const float m1 = mono->getMeters().getEngine (1).getLoudness().momentary;
         CHECK_NEAR (m - m1, 10.0 * std::log10 (5.82), 0.05);
     }
 
     // 7.1.4 and 64 discrete: everything prepared and named; discrete channels are numbered.
     REQUIRE (p->setBusesLayout (layout (CS::create7point1point4(), CS::create7point1point4())));
     p->prepareToPlay (48000.0, 256);
-    CHECK (p->getLayoutInfo().numChannels == 12);
-    const auto gen = p->getLayoutGeneration();
+    CHECK (p->getMeters().getLayoutInfo().numChannels == 12);
+    const auto gen = p->getMeters().getLayoutGeneration();
     REQUIRE (p->setBusesLayout (layout (CS::discreteChannels (64), CS::discreteChannels (64))));
     p->prepareToPlay (192000.0, 256);
-    CHECK (p->getLayoutGeneration() != gen);
-    const auto info64 = p->getLayoutInfo();
+    CHECK (p->getMeters().getLayoutGeneration() != gen);
+    const auto info64 = p->getMeters().getLayoutInfo();
     CHECK (info64.numChannels == 64);
     CHECK (std::strcmp (info64.names[0].data(), "1") == 0);
     CHECK (std::strcmp (info64.names[63].data(), "64") == 0);
-    CHECK (p->getMeter (0).getNumChannels() == 64);
+    CHECK (p->getMeters().getEngine (0).getNumChannels() == 64);
     {
         juce::AudioBuffer<float> b (64, 512);
         long n = 0;
         run (*p, b, 0.5f, 0.5, n, 192000.0);
-        CHECK_NEAR (juce::Decibels::gainToDecibels (p->getMeter (0).getLevel().getRms (63)), -9.03, 0.05);
+        CHECK_NEAR (juce::Decibels::gainToDecibels (p->getMeters().getEngine (0).getLevel().getRms (63)), -9.03, 0.05);
     }
 }
 
@@ -369,7 +369,7 @@ TEST_CASE ("Host: reset on playback start")
 
     juce::AudioBuffer<float> b (2, 480);
     long n = 0;
-    auto& out = p->getMeter (1);
+    auto& out = p->getMeters().getEngine (1);
 
     // Loud while stopped, then quiet from playback start: integrated must only see the quiet part.
     run (*p, b, 1.0f, 3.0, n);
@@ -457,8 +457,8 @@ TEST_CASE ("Host: processBlock does not allocate (all features on)")
             for (int i = 0; i < 400; ++i)
             {
                 head.playing = (i / 100) % 2 == 1; // play/stop edges
-                if (i == 150) { p->getMeter (1).requestLoudnessReset(); }
-                if (i == 250) { p->getMeter (0).setTruePeakEnabled (false); p->getMeter (0).getLevel().setHistory (asx::meter::dsp::RmsHistory::Millisecond); }
+                if (i == 150) { p->getMeters().getEngine (1).requestLoudnessReset(); }
+                if (i == 250) { p->getMeters().getEngine (0).setTruePeakEnabled (false); p->getMeters().getEngine (0).getLevel().setHistory (asx::meter::dsp::RmsHistory::Millisecond); }
                 fill (b, 0.3f, n, 96000.0);
                 p->processBlock (b, midi);
             }
@@ -489,7 +489,7 @@ TEST_CASE ("Host: meter engine is safe to read while the audio thread runs")
     {
         for (int m = 0; m < 2; ++m)
         {
-            auto& e = p->getMeter (m);
+            auto& e = p->getMeters().getEngine (m);
             (void) e.getLevel().takePeak (0);
             (void) e.takeTruePeak (1);
             (void) e.getLoudness();

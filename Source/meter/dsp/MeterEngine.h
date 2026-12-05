@@ -117,6 +117,7 @@ public:
     bool isLoudnessActive() const noexcept { return loudnessActive.load (std::memory_order_relaxed); }
 
     LevelMeter& getLevel() noexcept { return level; }
+    const LevelMeter& getLevel() const noexcept { return level; }
     int getNumChannels() const noexcept { return level.getNumChannels(); }
 
     /** Largest true peak (linear) since the previous call; 0 when disabled. */

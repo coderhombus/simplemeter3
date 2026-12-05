@@ -23,7 +23,7 @@ PluginProcessor::PluginProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       params (*this, nullptr, kParamsTag, asx::app::params::createLayout())
 {
-    applyMeasurementSettings (settings);
+    meters.applySettings (settings);
 }
 
 //==============================================================================
@@ -32,48 +32,7 @@ void PluginProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlock*/)
     // In and out layouts match (isBusesLayoutSupported), so one description serves both meters.
     const auto set = getBusCount (true) > 0 ? getChannelLayoutOfBus (true, 0)
                                             : juce::AudioChannelSet::discreteChannels (getTotalNumOutputChannels());
-    const auto info = meter::describeLayout (set);
-
-    meters[inputMeterIndex].prepare (sampleRate, getTotalNumInputChannels(), info.loudnessWeights.data());
-    meters[outputMeterIndex].prepare (sampleRate, getTotalNumOutputChannels(), info.loudnessWeights.data());
-
-    {
-        const std::scoped_lock lock (channelLayoutMutex);
-        channelLayout = info;
-    }
-    layoutGeneration.fetch_add (1, std::memory_order_release);
-    wasPlaying = false; // the first block that is playing counts as a playback start
-}
-
-meter::ChannelLayoutInfo PluginProcessor::getLayoutInfo() const
-{
-    const std::scoped_lock lock (channelLayoutMutex);
-    return channelLayout;
-}
-
-void PluginProcessor::handleTransport() noexcept
-{
-    // Playback start = the host reports "playing" after it did not (or after prepareToPlay).
-    // Hosts without transport information never trigger it. Loop wraps and seeks while
-    // playing are not starts.
-    bool playing = false;
-    if (auto* playHead = getPlayHead())
-        if (const auto position = playHead->getPosition())
-            playing = position->getIsPlaying();
-
-    if (playing && ! wasPlaying)
-    {
-        const bool holds = resetHoldsOnPlayback.load (std::memory_order_relaxed);
-        const bool programme = resetLoudnessOnPlayback.load (std::memory_order_relaxed);
-        for (auto& meter : meters)
-        {
-            if (holds)
-                meter.resetHolds();
-            if (programme)
-                meter.resetLoudnessProgramme();
-        }
-    }
-    wasPlaying = playing;
+    meters.prepare (sampleRate, set, getTotalNumInputChannels(), getTotalNumOutputChannels());
 }
 
 void PluginProcessor::releaseResources()
@@ -101,13 +60,12 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     for (int ch = numIn; ch < numOut; ++ch)
         buffer.clear (ch, 0, numSamples);
 
-    handleTransport(); // before measuring, so a reset applies from the first sample of playback
-
-    meters[inputMeterIndex].process (buffer.getArrayOfReadPointers(), std::min (numIn, buffer.getNumChannels()), numSamples);
+    meters.handleTransport (getPlayHead()); // before measuring: a reset applies from the first sample of playback
+    meters.processInput (buffer, numIn);
 
     // Audio processing goes here.
 
-    meters[outputMeterIndex].process (buffer.getArrayOfReadPointers(), std::min (numOut, buffer.getNumChannels()), numSamples);
+    meters.processOutput (buffer, numOut);
 }
 
 //==============================================================================
@@ -130,25 +88,7 @@ void PluginProcessor::setSettings (const meter::MeterSettings& newSettings)
         const std::scoped_lock lock (settingsMutex);
         settings = clean;
     }
-    applyMeasurementSettings (clean);
-}
-
-void PluginProcessor::applyMeasurementSettings (const meter::MeterSettings& s) noexcept
-{
-    for (auto& meter : meters)
-    {
-        auto& level = meter.getLevel();
-        level.setWindowMs (s.rmsWindowMs);
-        level.setMode (s.rmsMode);
-        level.setHistory (s.rmsHistory);
-        meter.setMonoAsDualMono (s.monoAsDualMono);
-    }
-    meters[inputMeterIndex].setTruePeakEnabled (s.truePeakInput);
-    meters[outputMeterIndex].setTruePeakEnabled (s.truePeakOutput);
-    meters[inputMeterIndex].setLoudnessEnabled (s.loudnessInput);
-    meters[outputMeterIndex].setLoudnessEnabled (s.loudnessOutput);
-    resetHoldsOnPlayback.store (s.resetHoldsOnPlayback, std::memory_order_relaxed);
-    resetLoudnessOnPlayback.store (s.resetLoudnessOnPlayback, std::memory_order_relaxed);
+    meters.applySettings (clean);
 }
 
 juce::String PluginProcessor::getGuiLayout() const
