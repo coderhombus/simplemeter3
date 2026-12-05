@@ -169,10 +169,15 @@ Source/
                                 editor-state stores, and registers the saved-state sections
     PluginEditor.*              the window: lays out panels, commits settings once per frame
     MainMenuBar.*               menu order: meter items, editor preferences, Help
-    Parameters.h                automatable parameters (currently none)
+    Parameters.h                the plugin's automatable parameters, one list (currently none)
   framework/                    reusable plugin infrastructure (namespace asx::fw)
     editor/ImGuiEditorHost.*    AudioProcessorEditor hosting ImGui/ImPlot on juce::OpenGLContext:
                                 contexts, fonts, frame pacing, resize fix, frame log, lifetimes
+    params/ParameterSpec.*      Float/Int/Bool/Choice specs -> JUCE parameters; LayoutBuilder
+    params/Ranges.*             NormalisableRange factories: linear, skewed, logarithmic, custom
+    params/Formats.*            value <-> text: plain, decibels, frequency, percent
+    params/ParameterRef.h       typed lock-free reads for the audio thread (+ dB -> gain etc.)
+    params/ParameterGestureQueue.*  UI edits -> message thread -> host, in order
     state/StateStore.h          thread-safe settings store (read-modify-write, sanitise, on-change)
     state/EditorState.h         window size, dock layout, editor preferences (no JUCE)
     state/KeyValues.h           key/value (de)serialisation helpers for settings structs (no JUCE)
@@ -184,6 +189,7 @@ Source/
     ui/SettingsEdit.h           per-frame editable copy of a settings struct
     ui/MainWindow.*             docked main window with a menu bar
     ui/EditorMenu.*             shared menu items (editor preferences, Mouse & Keyboard help)
+    ui/ParameterControls.*      slider / knob / toggle / choice bound to parameters, host gestures
   meter/                        the metering feature (namespace asx::meter)
     MeterSection.*              processor side: both engines, layout, transport resets, hold state
     MeterConfig.h               kMaxChannels = 64
@@ -213,6 +219,22 @@ Conventions: namespaces follow the folders; includes are relative to `Source/`
 (`"meter/dsp/LevelMeter.h"`); `meter/dsp` and `meter/MeterSettings.h` don't use JUCE, so
 the unit tests build without it. The plugin is named only in `xmake.lua` and
 `app/PluginIdentity.h`.
+
+Parameters (automatable, host-visible) are JUCE parameters in one
+AudioProcessorValueTreeState. To add one:
+
+1. Declare its spec next to the feature that uses it, e.g.
+   `inline const fw::params::FloatSpec inputGain { .id = "inputGain", .name = "Input Gain",
+   .range = fw::params::ranges::linear (-24.0f, 24.0f, 0.01f), .unit = "dB",
+   .format = fw::params::format::decibels(), .toProcessing = fw::params::convert::decibelsToGain };`
+2. Add it to the list in `app/Parameters.h`.
+3. Audio thread: a `fw::params::FloatRef` bound once (`ref.bind (params, inputGain)`), read
+   with `ref.get()` / `ref.processed()` in `processBlock`.
+4. UI: `parameterControls.knob ("inputGain")` (or `slider`, `toggle`, `choice`) in a panel.
+   Edits are host gestures, delivered on the message thread.
+
+IDs and version hints are permanent once released. Settings that only change what is shown
+(like the meter options) are not parameters: they are a StateStore section.
 
 Saved state: one XML document per instance, written by `fw::state::PluginStateSerializer`:
 the root is named after the plugin (`SimpleMeter3State`, with `stateVersion`), and holds

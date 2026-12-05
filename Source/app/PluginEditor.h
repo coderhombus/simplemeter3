@@ -1,6 +1,7 @@
 #pragma once
 
 #include "framework/editor/ImGuiEditorHost.h"
+#include "framework/ui/ParameterControls.h"
 #include "meter/ui/MeterUi.h"
 
 struct ImVec2;
@@ -34,6 +35,7 @@ private:
 
     PluginProcessor& processor;
     meter::MeterUi meterUi;
+    fw::ui::ParameterControls parameterControls; // the bottom panel's controls (next stage)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };

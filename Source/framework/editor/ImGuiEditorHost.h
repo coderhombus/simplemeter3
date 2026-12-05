@@ -2,6 +2,8 @@
 
 #include <JuceHeader.h>
 
+#include "framework/params/ParameterGestureQueue.h"
+
 #include <atomic>
 #include <cstdio>
 #include <memory>
@@ -81,6 +83,9 @@ protected:
     /** Render thread. Whether keys go to ImGui while it is typing (see ImGuiJuceInput). */
     void setKeyboardInputAllowed (bool allowed) noexcept { keyboardInputAllowed = allowed; }
 
+    /** Render thread: where parameter controls send their edits (to the message thread). */
+    params::ParameterGestureQueue& parameterGestures() noexcept { return gestureQueue; }
+
     /** Any thread. Frames per second; 0 = every display refresh. */
     void setFrameRateCap (int framesPerSecond) noexcept { frameRateCap.store (framesPerSecond, std::memory_order_relaxed); }
 
@@ -96,6 +101,7 @@ private:
     void saveLayout();
     void logFrameEvent (const char* what);
 
+    params::ParameterGestureQueue gestureQueue; // destroyed after the GL context is detached
     juce::OpenGLContext glContext;
     ImGuiContext* imguiContext = nullptr;
     ImPlotContext* implotContext = nullptr;

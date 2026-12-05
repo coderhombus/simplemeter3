@@ -58,7 +58,8 @@ fw::EditorOptions editorOptions (PluginProcessor& processor)
 
 //==============================================================================
 PluginEditor::PluginEditor (PluginProcessor& p)
-    : ImGuiEditorHost (p, editorOptions (p)), processor (p), meterUi (p.getMeters())
+    : ImGuiEditorHost (p, editorOptions (p)), processor (p), meterUi (p.getMeters()),
+      parameterControls (p, parameterGestures())
 {
     setFrameRateCap (p.meterSettings().get().frameRateCap);
     startRendering(); // last: drawFrame() may run from here on
@@ -102,6 +103,7 @@ void PluginEditor::drawFrame()
         drawBottomPanel (layout.bottom);
     }
 
+    parameterControls.endFrame();
     setKeyboardInputAllowed (editorEdit.value.allowKeyboardInput);
     setFrameRateCap (meterEdit.value.frameRateCap);
 
