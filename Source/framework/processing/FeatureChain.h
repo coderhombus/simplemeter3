@@ -26,6 +26,10 @@ public:
 
     void prepare (const ProcessSpec& spec);
     void process (juce::AudioBuffer<float>& buffer, int numChannels) noexcept;
+
+    /** Audio thread: outputs the input delayed by the chain's latency, without running any
+        feature (the host's bypass: the plugin is off, but its timing stays the same). */
+    void processBypassed (juce::AudioBuffer<float>& buffer, int numChannels) noexcept;
     void reset() noexcept;
 
     int latencySamples() const noexcept { return latency; }

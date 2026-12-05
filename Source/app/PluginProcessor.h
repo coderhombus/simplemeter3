@@ -22,6 +22,12 @@ public:
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+
+    /** "Host Bypass": the VST3 standard's bypass parameter, which hosts wire to their own
+        bypass button. Supplied by the plugin so JUCE doesn't add an anonymous "Bypass" of its
+        own. Hidden from the parameter list and not automatable; when on, audio passes through
+        unchanged (delayed by the plugin's latency). Separate from "Plugin Bypass". */
+    juce::AudioProcessorParameter* getBypassParameter() const override { return hostBypass.get(); }
     void reset() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -76,6 +82,8 @@ private:
     features::GainFeature outputGain { features::gainSpecs::outputGain() };
     features::BypassFeature pluginBypass; // last: its dry signal is the chain's input
     fw::FeatureChain chain;
+
+    std::unique_ptr<juce::AudioParameterBool> hostBypass; // not in getParameters(): see getBypassParameter()
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

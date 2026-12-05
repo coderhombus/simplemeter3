@@ -72,6 +72,24 @@ void FeatureChain::captureDry (const juce::dsp::AudioBlock<float>& input) noexce
     dryDelayPosition = position;
 }
 
+void FeatureChain::processBypassed (juce::AudioBuffer<float>& buffer, int numChannels) noexcept
+{
+    numChannels = std::min ({ numChannels, buffer.getNumChannels(), dryBuffer.getNumChannels() });
+    if (numChannels <= 0)
+        return;
+
+    const juce::dsp::AudioBlock<float> whole (buffer.getArrayOfWritePointers(), static_cast<size_t> (numChannels),
+                                              static_cast<size_t> (buffer.getNumSamples()));
+    for (size_t start = 0; start < whole.getNumSamples(); start += static_cast<size_t> (prepared.maximumBlockSize))
+    {
+        const auto length = std::min (static_cast<size_t> (prepared.maximumBlockSize), whole.getNumSamples() - start);
+        auto audio = whole.getSubBlock (start, length);
+        captureDry (audio);
+        for (size_t ch = 0; ch < audio.getNumChannels(); ++ch)
+            juce::FloatVectorOperations::copy (audio.getChannelPointer (ch), dryBuffer.getReadPointer (static_cast<int> (ch)), static_cast<int> (length));
+    }
+}
+
 void FeatureChain::process (juce::AudioBuffer<float>& buffer, int numChannels) noexcept
 {
     numChannels = std::min ({ numChannels, buffer.getNumChannels(), dryBuffer.getNumChannels() });

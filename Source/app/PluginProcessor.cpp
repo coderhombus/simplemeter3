@@ -22,7 +22,9 @@ PluginProcessor::PluginProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       meterSettingsStore ({}, [this] (const meter::MeterSettings& s) { meters.applySettings (s); }),
       params (*this, nullptr, "Parameters", params::createLayout()),
-      stateSerializer (identity::stateTag(), kStateVersion)
+      stateSerializer (identity::stateTag(), kStateVersion),
+      hostBypass (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "hostBypass", 1 }, "Host Bypass", false,
+                                                              juce::AudioParameterBoolAttributes().withAutomatable (false)))
 {
     meters.applySettings (meterSettingsStore.get());
 
@@ -93,7 +95,10 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     meters.handleTransport (getPlayHead()); // before measuring: a reset applies from the first sample of playback
     meters.processInput (buffer, numIn);
 
-    chain.process (buffer, numOut);
+    if (hostBypass->get())
+        chain.processBypassed (buffer, numOut); // the host switched the plugin off
+    else
+        chain.process (buffer, numOut);
 
     meters.processOutput (buffer, numOut);
 }

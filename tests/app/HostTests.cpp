@@ -386,7 +386,13 @@ TEST_CASE ("Host: parameters (IDs are permanent) and the processing chain")
         if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (param))
             ids.add (withId->paramID);
     CHECK (ids == juce::StringArray ({ "inputGain", "outputGain", "pluginBypass" }));
-    CHECK (p->getBypassParameter() == nullptr); // the host's bypass stays the host's (D5)
+    // The VST3 bypass is the plugin's own hidden "Host Bypass" (so JUCE adds no anonymous
+    // "Bypass"): not in the parameter list, not automatable, separate from Plugin Bypass.
+    auto* hostBypass = p->getBypassParameter();
+    REQUIRE (hostBypass != nullptr);
+    CHECK (hostBypass->getName (32) == "Host Bypass");
+    CHECK (! hostBypass->isAutomatable());
+    CHECK (! p->getParameters().contains (hostBypass));
 
     // +6 dB input gain: the output meter reads 6 dB above the input meter. Plugin bypass:
     // the output is the input again.
@@ -416,6 +422,21 @@ TEST_CASE ("Host: parameters (IDs are permanent) and the processing chain")
         p->processBlock (b, midi);
     }
     CHECK_NEAR (meters.getEngine (1).getLevel().getRms (0), meters.getEngine (0).getLevel().getRms (0), 1.0e-6);
+
+    // Host Bypass: the plugin is off, the audio passes through bit for bit (gain still at +6 dB).
+    bypass->setValueNotifyingHost (0.0f);
+    hostBypass->setValueNotifyingHost (1.0f);
+    fill (b, 0.25f, n, 48000.0);
+    juce::AudioBuffer<float> input (b);
+    p->processBlock (b, midi);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            if (b.getSample (ch, i) != input.getSample (ch, i))
+            {
+                CHECK (b.getSample (ch, i) == input.getSample (ch, i));
+                return;
+            }
+    hostBypass->setValueNotifyingHost (0.0f);
 }
 
 TEST_CASE ("Host: reset on playback start")
