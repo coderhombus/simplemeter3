@@ -157,6 +157,12 @@ function juce_plugin(cfg)
             add_includedirs(cfg.includedirs, {public = true})
         end
         on_load(function (target)
+            -- JUCE's placeholder codes would make this plugin collide with every other plugin
+            -- that kept them (hosts identify plugins by these codes).
+            -- keep_placeholder_codes = true opts out.
+            if not cfg.keep_placeholder_codes and (cfg.manufacturer_code == "Manu" or cfg.plugin_code == "Abcd") then
+                raise("juce_plugin: set a unique manufacturer_code and plugin_code (JUCE's placeholders 'Manu' / 'Abcd' are in use)")
+            end
             import("juce.project").load_shared_code(target, cfg)
         end)
     target_end()

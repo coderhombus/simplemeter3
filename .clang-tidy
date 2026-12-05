@@ -1,5 +1,5 @@
 # Static analysis for the project's own code. Run, after one build (for compile_commands.json):
-#   clang-tidy -p build Source/*.cpp Source/ui/*.cpp tests/*.cpp
+#   clang-tidy -p build Source/app/*.cpp Source/framework/**/*.cpp Source/meter/**/*.cpp tests/**/*.cpp
 Checks: >
   -*,
   bugprone-*,
@@ -17,5 +17,5 @@ Checks: >
   modernize-use-nullptr,
   readability-container-size-empty,
   readability-redundant-member-init
-HeaderFilterRegex: 'Source/(dsp|state|ui|Plugin|Parameters).*'
+HeaderFilterRegex: 'Source/(app|framework|meter)/.*'
 WarningsAsErrors: ''

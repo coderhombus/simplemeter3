@@ -1,4 +1,4 @@
-# simplemeter3
+# SimpleMeter3
 
 A JUCE audio plugin (VST3 + Standalone) with a Dear ImGui / ImPlot meter UI: peak or true
 peak, RMS, and loudness (ITU-R BS.1770-5 / EBU R128: momentary, short-term, integrated,
@@ -45,8 +45,8 @@ less) limit the parallel jobs, e.g. `xmake -j2`.
 Build output goes into `build/artefacts/<mode>/`:
 
 ```
-build/artefacts/debug/VST3/simplemeter3.vst3
-build/artefacts/debug/Standalone/simplemeter3.app   (macOS; a plain executable on Linux)
+build/artefacts/debug/VST3/SimpleMeter3.vst3
+build/artefacts/debug/Standalone/SimpleMeter3.app   (macOS; a plain executable on Linux)
 ```
 
 After linking, the VST3 is also copied to `~/Library/Audio/Plug-Ins/VST3`
@@ -71,31 +71,31 @@ xmake test                                    # unit tests (no JUCE needed, a fe
 xmake build simplemeter3_HostTests && xmake run simplemeter3_HostTests
 ```
 
-- `simplemeter3_Tests` (`tests/*.cpp`) covers the engine-independent code in `Source/dsp`
-  and `Source/state`: RMS and peak measurement (exact and 1 ms histories), non-finite input,
+- `simplemeter3_Tests` (`tests/meter/`) covers the JUCE-independent code in `Source/meter/dsp`
+  and the meter settings: RMS and peak measurement (exact and 1 ms histories), non-finite input,
   window changes, block-size independence, dB mapping, ticks, readouts, ballistics, holds and
   settings validation; K-weighting coefficients, EBU Tech 3341 (cases 1-5 at 44.1-192 kHz)
   and Tech 3342 (LRA cases 1-4), channel weights, true peak (BS.1770 Annex 2; SIMD path
   identical to the scalar one). It includes a
   stress test of the audio/UI thread interface; run it under ThreadSanitizer with
   `xmake f -m debug --policies=build.sanitizer.thread && xmake test`.
-- `simplemeter3_HostTests` (`tests/host/`) runs the real processor and editor: bus layouts
+- `simplemeter3_HostTests` (`tests/app/`, `tests/meter/ui/`) runs the real processor and editor: bus layouts
   (5.1, 7.1.4, ambisonic, 64 discrete; 65 refused), layout names and loudness weights,
   `processBlock` metering, reset on playback start (fake play head), no allocation in
   `processBlock` with every feature on, concurrent UI reads, state save/load (including
   corrupt and old states) and repeated editor open/close with two instances.
-  `MeterViewTests.cpp` drives the meter UI headlessly (ImGui + ImPlot without a window or
+  `tests/meter/ui/MeterViewTests.cpp` drives the meter UI headlessly (ImGui + ImPlot without a window or
   GPU, mouse input injected): peak / true-peak source, loudness bar and its M/S/I label,
   readout rows, hold timing (frame-rate independent), playback resets, click and right-click
   menu, what hides when channels are narrow, and no allocation while drawing. Editor tests need a display. On a headless Linux
   machine use Xvfb: `Xvfb :99 & DISPLAY=:99 xmake run simplemeter3_HostTests`.
-  `SM3_VISUAL=1 xmake run simplemeter3_HostTests visual` opens an editor fed with a known
+  `SIMPLEMETER3_VISUAL=1 xmake run simplemeter3_HostTests visual` opens an editor fed with a known
   signal (L: -6 dBFS peak / -9.01 dBFS RMS, R: -20 / -23.01) for a visual check.
 
-`SM3_VISUAL_LAYOUT=714` does the same on a 7.1.4 bus.
+`SIMPLEMETER3_VISUAL_LAYOUT=714` does the same on a 7.1.4 bus.
 - `simplemeter3_Bench` (`tests/bench/`) prints the metering cost per feature in ns per sample
   and channel: `xmake f -m release && xmake build simplemeter3_Bench && xmake run simplemeter3_Bench`.
-  Add `-DSM3_TRUEPEAK_FORCE_SCALAR` to compare the true-peak SIMD path with the portable one.
+  Add `-DASX_TRUEPEAK_FORCE_SCALAR` to compare the true-peak SIMD path with the portable one.
 
 Things only a DAW can verify (REAPER first) are listed in `tests/MANUAL.md`.
 
@@ -158,25 +158,43 @@ debuggers at all. Use REAPER, Bitwig, or JUCE's own AudioPluginHost
 
 ## How the code is organised
 
+The code is in three layers; dependencies point only downwards (`app` → `meter` →
+`framework`). `framework/` has no metering code, so a new plugin can start from it.
+
 ```
 Source/
-    PluginProcessor.*       audio entry points, buses, state save/load
-    PluginEditor.*          ImGui editor on juce::OpenGLContext (threads/lifetimes documented in the header)
-    PluginConfig.h          compile-time configuration (kMaxChannels = 64)
-    ChannelLayout.h         host layout -> channel names and BS.1770 loudness weights
-    Parameters.h            automatable parameters, defined in one table (currently none)
-    dsp/MeterEngine.h       one meter: level + true peak + loudness, lock-free audio <-> UI interface
-    dsp/LevelMeter.h        peak + RMS measurement (sliding window, exact or 1 ms history; exponential)
-    dsp/TruePeakDetector.h  BS.1770 4x oversampled true peak (SSE2 / NEON / scalar)
-    dsp/LoudnessMeter.h     K-weighting, M/S/I, LRA (gating histograms; no allocation after prepare)
-    dsp/MeterScale.h        dB mapping, ticks, readouts, ballistics (no JUCE)
-    state/MeterSettings.h   saved non-automatable settings + validation (no JUCE)
-    ui/MeterView.*          draws one meter with ImPlot
-    ui/ImGuiJuceInput.*     ImGui platform layer: JUCE input -> ImGui, thread-safe
-    ui/ImGuiUserConfig.h    Dear ImGui configuration (thread-local context)
-    imgui/                  vendored Dear ImGui / ImPlot / imgui-knobs, see imgui/VENDORED.md
-tests/                      unit tests, host tests, manual DAW checklist
+  app/                          this plugin (namespace asx::app)
+    PluginIdentity.h            name, window title, state tag, env-var prefix (from xmake.lua)
+    PluginProcessor.*           audio entry points, buses, state save/load
+    PluginEditor.*              ImGui editor on juce::OpenGLContext (threads/lifetimes in the header)
+    Parameters.h                automatable parameters (currently none)
+  framework/                    reusable plugin infrastructure (namespace asx::fw)
+    imgui/ImGuiJuceInput.*      ImGui platform layer: JUCE input -> ImGui, thread-safe
+    imgui/ImGuiUserConfig.h     Dear ImGui configuration (thread-local context)
+  meter/                        the metering feature (namespace asx::meter)
+    MeterConfig.h               kMaxChannels = 64
+    ChannelLayoutInfo.h         host layout -> channel names and BS.1770 loudness weights
+    MeterSettings.h             saved non-automatable settings + validation (no JUCE)
+    MeterHoldState.h            max readouts that survive closing the editor
+    dsp/MeterEngine.h           one meter: level + true peak + loudness, lock-free audio <-> UI
+    dsp/LevelMeter.h            peak + RMS (sliding window, exact or 1 ms history; exponential)
+    dsp/TruePeakDetector.h      BS.1770 4x oversampled true peak (SSE2 / NEON / scalar)
+    dsp/LoudnessMeter.h         K-weighting, M/S/I, LRA (gating histograms; no allocation)
+    dsp/MeterScale.h            dB mapping, ticks, readouts, ballistics (no JUCE)
+    ui/MeterView.*              draws one meter with ImPlot
+  third_party/                  vendored Dear ImGui / ImPlot / imgui-knobs, see VENDORED.md
+tests/
+  framework/                    test harness, allocation counter
+  meter/                        unit tests (no JUCE); meter/ui: headless ImGui tests
+  app/                          host tests: real processor and editor
+  bench/                        metering benchmark
+  MANUAL.md                     manual DAW checklist
 ```
+
+Conventions: namespaces follow the folders; includes are relative to `Source/`
+(`"meter/dsp/LevelMeter.h"`); `meter/dsp` and `meter/MeterSettings.h` don't use JUCE, so
+the unit tests build without it. The plugin is named only in `xmake.lua` and
+`app/PluginIdentity.h`.
 
 Threads: the audio thread only touches `MeterEngine::process()` and the playback-reset check; the editor reads meters
 lock-free and changes settings through atomics; ImGui runs entirely on JUCE's OpenGL

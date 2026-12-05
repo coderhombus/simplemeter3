@@ -15,9 +15,9 @@
             "name": "Debug Standalone",
             "type": "lldb",
             "request": "launch",
-            "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3.app/Contents/MacOS/simplemeter3",
+            "program": "${workspaceFolder}/build/artefacts/debug/Standalone/SimpleMeter3.app/Contents/MacOS/SimpleMeter3",
             "linux": {
-                "program": "${workspaceFolder}/build/artefacts/debug/Standalone/simplemeter3"
+                "program": "${workspaceFolder}/build/artefacts/debug/Standalone/SimpleMeter3"
             },
             "cwd": "${workspaceFolder}",
             "initCommands": [

@@ -38,7 +38,7 @@ Automated tests cover the measurement maths, settings/state handling and editor 
 
 Launch the host from a terminal with a frame log:
 
-    SM3_FRAME_LOG=/tmp/sm3-frames.log /Applications/REAPER.app/Contents/MacOS/REAPER
+    SIMPLEMETER3_FRAME_LOG=/tmp/frames.log /Applications/REAPER.app/Contents/MacOS/REAPER
 
 Each frame logs the time (ms), the thread that drew it (`main` = JUCE's synchronous resize
 frame on macOS, `render` = render thread), the GL viewport and the component size; resize

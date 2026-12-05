@@ -30,12 +30,16 @@ juce_plugin({
     name    = "simplemeter3",
     juce_dir = JUCE_DIR,
 
-    -- Plugin identity. The codes are what DAWs use to recognise the plugin,
-    -- so keep them stable (these are the values Projucer generated).
+    -- Plugin identity: the only place the plugin is named. Source/app/PluginIdentity.h
+    -- derives everything code-level (window title, state tag, env-var prefix) from it.
+    -- The codes are what DAWs use to recognise the plugin: keep them stable once released,
+    -- and give every new plugin its own (the build refuses JUCE's placeholders).
+    plugin_name       = "SimpleMeter3",   -- shown by hosts
+    product_name      = "SimpleMeter3",   -- bundle file name
     company           = "asx",
     version           = "1.0.0",
     bundle_id         = "com.asx.simplemeter3",
-    manufacturer_code = "Manu",
+    manufacturer_code = "Asxa",
     plugin_code       = "Gqc3",
     vst3_categories   = "Fx",
 
@@ -71,16 +75,16 @@ juce_plugin({
         "JUCE_STRICT_REFCOUNTEDPOINTER=1",
         "JUCE_VST3_CAN_REPLACE_VST2=0",
         -- Dear ImGui configuration (thread-local context): replaces imgui/core/imconfig.h.
-        "IMGUI_USER_CONFIG=\"ui/ImGuiUserConfig.h\"",
+        "IMGUI_USER_CONFIG=\"framework/imgui/ImGuiUserConfig.h\"",
     },
 
     cxx_standard = "c++20",
     macos_min    = "12.0",
 
     -- Project sources (compiled with warnings) and the bundled Dear ImGui / ImPlot /
-    -- imgui-knobs (compiled without, see Source/imgui/VENDORED.md).
-    sources             = {"Source/*.cpp", "Source/ui/*.cpp"},
-    third_party_sources = {"Source/imgui/**.cpp"},
+    -- imgui-knobs (compiled without, see Source/third_party/VENDORED.md).
+    sources             = {"Source/app/**.cpp", "Source/framework/**.cpp", "Source/meter/**.cpp"},
+    third_party_sources = {"Source/third_party/**.cpp"},
     headers             = {"Source/**.h"},
     includedirs         = {"Source"},
 
@@ -89,7 +93,7 @@ juce_plugin({
 })
 
 ------------------------------------------------------------------------------
--- Unit tests for the engine-independent code (Source/dsp, Source/state).
+-- Unit tests for the JUCE-independent code (Source/meter/dsp, meter settings).
 -- No JUCE needed:   xmake build simplemeter3_Tests && xmake run simplemeter3_Tests
 -- or:               xmake test
 -- Thread sanitizer: xmake f -m debug --policies=build.sanitizer.thread && xmake test
@@ -98,8 +102,8 @@ target("simplemeter3_Tests")
     set_kind("binary")
     set_default(false)
     set_languages("c++20")
-    add_files("tests/*.cpp")
-    add_includedirs("Source")
+    add_files("tests/framework/TestMain.cpp", "tests/meter/*.cpp")
+    add_includedirs("Source", "tests")
     if is_plat("windows") then
         add_cxflags("/W4")
     else
@@ -134,6 +138,7 @@ target("simplemeter3_HostTests")
     set_default(false)
     set_languages("c++20")
     add_deps("simplemeter3_SharedCode")
-    add_files("tests/host/*.cpp")
+    add_files("tests/app/*.cpp", "tests/meter/ui/*.cpp")
+    add_includedirs("tests")
     add_defines("JucePlugin_Build_Standalone=0", "JucePlugin_Build_VST3=0")
 target_end()
